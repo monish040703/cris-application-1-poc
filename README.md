@@ -1,5 +1,13 @@
 # Cris Application 1 POC
 
+## Presentation demo — frontend only
+
+From the project folder: `cd frontend`, `npm ci` (first setup), then `npm run dev`. Open **http://127.0.0.1:5173** in a browser, not `index.html` as a file. No backend or database is needed. Use the Explore as selector to switch Admin/Accountant/Designer/Supervisor. All operational data is mock, lives only in memory and resets on reload; no actual login, RBAC or file upload is implemented. Profit/net-profit values are not displayed in this demo. The original connectivity screen is preserved under Foundation check.
+
+See the [short presentation walkthrough](docs/DEMO-WALKTHROUGH.md). Frontend verification: `npm run lint`, `npm run typecheck`, `npm run build` from `frontend/`.
+
+## Backend foundation
+
 Foundation only: React/Vite/TypeScript, FastAPI, SQLAlchemy/Psycopg connection plumbing and empty Alembic scaffolding. No authentication, business tables, migrations or deployment yet. See [approved foundation LLD](docs/LLD-FOUNDATION.md) and [change audit](docs/CHANGE_AUDIT.md).
 
 ## Requirements and safety
