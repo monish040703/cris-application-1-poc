@@ -76,3 +76,12 @@ Repository documentation/setup process authorized on 18 October 2026. Tracks rep
 - Frontend/API: ESLint, TypeScript and production build passed. FastAPI live/ready and Vite-proxied ready all returned HTTP 200 with no-store; browser showed both available and retry succeeded with real PostgreSQL, without dependency overrides.
 - Cleanup: FastAPI/Vite stopped; dedicated cluster cleanly stopped with pg_ctl fast mode. Status exit 3 and no listeners on 55432/8000/5173 verified. Existing Homebrew cluster untouched. No migrations, production connections, deployments or old-repository changes.
 - Remaining: remote hosting/TLS/pooler compatibility, future migration/write privileges and business decisions remain outside scope. Local database state/credentials are not backed up in Git. Final commit/push hash and matching remote HEAD will be reported after verification in chat.
+
+2026-10-19 · AUTH-DESIGN-001 · Draft complete; implementation not authorized
+
+- Authorization: user requested Phase 2 authentication/RBAC LLD and audit update only. Standing instructions permit committing/pushing meaningful verified documentation; no code, table creation, migrations, data/privilege changes or deployment authorized.
+- Files: add `docs/LLD-AUTH-RBAC.md`; append this entry, preserving existing design/audit history and all application code.
+- Design: opaque sessions/CSRF, Argon2id/provisioning, four seed roles with seven-plus configurable-role support, protected Admin management, explicit individual finance viewing grants, separate finance view/edit/approval, security audit, API/file/function responsibilities and security acceptance tests. Proposed settings and security choices are explicitly awaiting approval.
+- Boundaries: Phase 1B users remain read-only/no-table-privilege; future authentication requires a separately approved migration/privilege plan. Reset/recovery, MFA, cookie policy, throttle/retention and seed-role editing remain decisions, not implied requirements.
+- Checks: read all five required documents and inspected existing foundation interfaces/Git status (clean starting main). Reviewed relative document links, whitespace, scope and known credential patterns before commit. Consulted OWASP primary guidance. No application tests/builds needed for documentation-only changes; no database connection or service startup.
+- Next gate: user approval of design/blocking security choices; later separate migration/grant approval. Commit/push and remote equality will be verified and reported in chat.
