@@ -1,0 +1,59 @@
+# Local environment and credentials
+.env
+.env.*
+!.env.example
+!.env.*.example
+.secrets/
+secrets/
+.aws/
+*.pem
+*.key
+*.p12
+*.pfx
+credentials.json
+service-account*.json
+
+# Frontend dependencies, output and local hosting state
+node_modules/
+dist/
+build/
+.vite/
+.vercel/
+coverage/
+playwright-report/
+test-results/
+*.tsbuildinfo
+
+# Python environments, caches and test output
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+.coverage.*
+htmlcov/
+*.egg-info/
+
+# Private files, local databases and backups
+uploads/
+private-storage/
+backups/
+*.dump
+*.backup
+*.sql.gz
+*.db
+*.sqlite
+*.sqlite3
+
+# Logs, OS files and editor-local state
+*.log
+.DS_Store
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# Keep dependency locks, Alembic migrations and sanitized examples tracked.

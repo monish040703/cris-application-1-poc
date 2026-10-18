@@ -1,0 +1,35 @@
+# Development change audit
+
+Repository documentation/setup process authorized on 18 October 2026. Tracks repository work; runtime application audit events are separate. Unresolved business proposals remain unapproved.
+
+## Process
+
+1. Before a meaningful change, record purpose, affected files/module, authorization and unresolved decisions. Reference the HLD/LLD rather than copying it.
+2. Identify security, data/migration and deployment impact. Prepare a migration/recovery plan before any database change; do not assume a supplied database is empty.
+3. Make the scoped change and run relevant checks. Record exact checks/results or why they were not run. Never claim unperformed verification.
+4. Summarize the actual diff, risks and remaining work. Mark proposed/reviewed/approved accurately and link approval evidence or a commit/PR when available. Do not fabricate references.
+5. Update the owning design document when an approved decision changes. Keep one compact entry per meaningful change; preserve prior history and append corrections.
+
+## Entry format
+
+`Date · ID · status` — purpose; authorization/evidence; files; checks/results; security/data/deployment impact; open decisions/next gate; commit/PR if available.
+
+## Entries
+
+2026-10-18 · DOC-001 · Proposed, awaiting approval
+
+- Purpose: concise HLD, repository guidance, development audit process and correction of the earlier finance restriction.
+- Authorization: user requested documentation preparation and review before coding; explicitly allowed Admin-issued user viewing grants for profit/net profit.
+- Files: add `AGENTS.md`, `docs/HLD.md`, this file; update finance wording and proposal clarification in `docs/POC-IMPLEMENTATION-PLAN.md`.
+- Checks: read prior plan and Git status; reviewed documentation for scope, finance consistency and unresolved decisions. No application tests run: no application code exists.
+- Impact: documentation only; no application implementation, database access/change or deployment. No commits/PRs created.
+- Next gate: user approval of proposed documents; resolve module-blocking decisions before implementation.
+
+2026-10-18 · REPO-001 · In progress — GitHub authentication required
+
+- Authorization: user approved all seven setup operations and initial commit/push to the new private `monish040703/cris-application-1-poc`; application implementation remains paused.
+- Files: add `.gitignore`; update `AGENTS.md` with session checks/audit/commit/push guidance and repository safeguards; preserve all design documents and earlier audit history.
+- Checks: local `main` has no commits or remotes. Ignore checks cover environment files, dependencies, private uploads and backups; sanitized environment examples, migration files and lockfiles remain eligible for tracking. Known credential-pattern scan of all five current files found no matches; this is not an exhaustive secret detector.
+- Environment: installed missing GitHub CLI using Homebrew. CLI reports no authenticated GitHub hosts; interactive device login started and requires user completion.
+- Impact: documentation only; no application code, database operations or deployment. Existing `cris-application-1` was not accessed or changed.
+- Outstanding: verify authenticated account, check target repository availability, create private repository, commit, push and compare local/remote hashes. No commit or push claimed yet.
