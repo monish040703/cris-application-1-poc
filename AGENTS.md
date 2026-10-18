@@ -3,7 +3,7 @@
 Applies throughout this repository. Repository setup and documentation commit/push authorized by the user on 18 October 2026; business proposals remain subject to review.
 
 - Read `docs/HLD.md` and `docs/POC-IMPLEMENTATION-PLAN.md` before work. Follow explicit user decisions over earlier proposals; never treat an unresolved proposal as approved.
-- Current authorization is documentation only. Do not implement application code, change a database or deploy until the user approves proceeding.
+- Current authorization: implement only the approved Foundation LLD (19 October 2026). Do not implement business modules, create business tables, run migrations, use production data or deploy. Database connections require an explicitly configured isolated development/test target.
 - Keep the POC within its agreed scope and stack: React/Vite/TypeScript, FastAPI, PostgreSQL, SQLAlchemy, Alembic and private file storage.
 - Enforce configurable RBAC in the backend. Frontend hiding is not authorization.
 - Profit and net profit viewing default to Admin. Admin may explicitly grant another user viewing access. View, edit and approval permissions are separate; viewing never implies either other action or delegation.

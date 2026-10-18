@@ -1,6 +1,6 @@
 # Foundation LLD
 
-Draft for approval · 19 October 2026. Based on [HLD](HLD.md) and [POC plan](POC-IMPLEMENTATION-PLAN.md). All paths and commands below are proposals, not existing application files or completed checks.
+Approved for foundation implementation only · 19 October 2026. Based on [HLD](HLD.md) and [POC plan](POC-IMPLEMENTATION-PLAN.md). Paths and commands below define the approved foundation; actual verification results belong in CHANGE_AUDIT.md.
 
 ## Scope and choices
 
@@ -10,7 +10,7 @@ Prefer built-in browser `fetch`, React state, plain CSS, FastAPI dependencies an
 
 ## Proposed files and responsibilities
 
-Keep existing documentation and `.gitignore`. Add files only when implementation is approved:
+Keep existing documentation and `.gitignore`. Files authorized for this implementation:
 
 ```text
 frontend/
@@ -142,6 +142,6 @@ Dev lock must include runtime lock (`-r requirements.lock`). Proposed npm script
 
 ## Approval gate and open decisions
 
-Approve or revise this foundation layout, sync driver/session choice and health contracts before code. Select runtime versions during implementation; confirm an isolated development/test PostgreSQL target before any connection. Backend host, provider/pooler, production API routing/TLS, region, storage/workers and operational targets remain unresolved and do not block documentation. They do block dependent integration/deployment work. Unresolved business rules in HLD remain unchanged.
+The user approved this foundation layout, sync driver/session choice and health contracts for implementation only. Select runtime versions during implementation; confirm an isolated development/test PostgreSQL target before any connection. Backend host, provider/pooler, production API routing/TLS, region, storage/workers and operational targets remain unresolved and do not block documentation. They do block dependent integration/deployment work. Unresolved business rules in HLD remain unchanged.
 
 References checked 19 October 2026: [SQLAlchemy sessions](https://docs.sqlalchemy.org/en/20/orm/session_basics.html), [connection pooling](https://docs.sqlalchemy.org/en/20/core/pooling.html), [Alembic tutorial](https://alembic.sqlalchemy.org/en/latest/tutorial.html), [offline mode](https://alembic.sqlalchemy.org/en/latest/offline.html), [Vite on Vercel](https://vercel.com/docs/frameworks/frontend/vite).
