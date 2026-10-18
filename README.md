@@ -4,7 +4,7 @@ Foundation only: React/Vite/TypeScript, FastAPI, SQLAlchemy/Psycopg connection p
 
 ## Requirements and safety
 
-Use Python 3.13 and Node 22.13+ (22.x) or ≥24 (verified locally with Python 3.13.14, Node 26.4.0, npm 11.17.0). Use only an explicitly isolated development/test PostgreSQL database, with a non-schema-owner runtime account. No database target is supplied or created by this repository. Never copy production credentials here. A URL alone cannot prove database isolation: confirm the target with its owner before configuring it.
+Use Python 3.13 and Node 22.13+ (22.x) or ≥24 (verified locally with Python 3.13.14, Node 26.4.0, npm 11.17.0). Phase 1B provisioned a dedicated local PostgreSQL 17 cluster outside tracked files, with separate development/test databases and non-owner users. See [local PostgreSQL operations](docs/LOCAL-POSTGRES.md) for start/stop commands and explicit integration testing. Never copy production credentials here. A URL alone cannot prove database isolation: confirm the target with its owner before configuring it.
 
 Copy `backend/.env.example` to ignored `backend/.env` and fill `DATABASE_URL` privately. The driver URL must use `postgresql+psycopg`; remote hosts require `sslmode=verify-full` and provider certificate configuration. Local examples intentionally contain no usable credentials. Only `development`/`test` APP_ENV values are enabled in this slice. Settings load from that backend file regardless of working directory, with environment variables taking precedence. Invalid configuration stops startup without displaying raw inputs.
 
@@ -24,7 +24,7 @@ python -m alembic heads
 python -m alembic history
 ```
 
-Pytest uses explicit fake configuration and never reads developer credentials for its unit/API tests. The integration test skips unless `TEST_DATABASE_URL` is explicitly set; set it **only** for a confirmed isolated test database. That test executes read-only `SELECT 1`, with no schema or migration actions. Default tests do not substitute `DATABASE_URL` for a missing test target. Alembic heads/history inspect revision files; empty output is expected. Do not run upgrade, downgrade, stamp or autogenerate.
+Pytest uses explicit fake configuration and never reads developer credentials for its unit/API tests. The integration test skips unless `TEST_DATABASE_URL` is explicitly set; it now checks the approved `cris_poc_test` target at `127.0.0.1:55432/cris_application_1_poc_test` before connecting. It executes read-only `SELECT 1` and catalog queries to check isolation/permissions, with no schema or migration actions. Default tests do not substitute `DATABASE_URL` for a missing test target. Alembic heads/history inspect revision files; empty output is expected. Do not run upgrade, downgrade, stamp or autogenerate.
 
 After configuring the isolated development URL, run in the backend terminal:
 

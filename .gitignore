@@ -38,6 +38,7 @@ htmlcov/
 *.egg-info/
 
 # Private files, local databases and backups
+.local/
 uploads/
 private-storage/
 backups/

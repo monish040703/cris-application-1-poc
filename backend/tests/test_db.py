@@ -5,6 +5,7 @@ from unittest.mock import Mock
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import text
+from sqlalchemy.engine import make_url
 
 from app.config import Settings
 from app.db import build_engine, get_db
@@ -70,14 +71,55 @@ def test_engine_is_lazy_and_metadata_empty(settings, monkeypatch):
 
 
 @pytest.mark.integration
-def test_isolated_postgresql_select_only():
+def test_isolated_postgresql_select_and_permissions():
     url = os.environ.get("TEST_DATABASE_URL")
     if not url:
         pytest.skip("Set TEST_DATABASE_URL only for an approved isolated test database")
     configured = Settings(_env_file=None, app_env="test", database_url=url)
+    target = make_url(configured.database_url.get_secret_value())
+    # Phase 1B approval covers this dedicated target only. Check before connecting.
+    assert (target.host, target.port, target.database, target.username) == (
+        "127.0.0.1",
+        55432,
+        "cris_application_1_poc_test",
+        "cris_poc_test",
+    )
     engine = build_engine(configured)
     try:
         with engine.connect() as connection:
             assert connection.execute(text("SELECT 1")).scalar_one() == 1
+            assert connection.execute(
+                text(
+                    "SELECT current_database(), current_user, "
+                    "current_setting('transaction_read_only')"
+                )
+            ).one() == ("cris_application_1_poc_test", "cris_poc_test", "on")
+            privileges = connection.execute(
+                text(
+                    "SELECT has_database_privilege(current_user, current_database(), 'CREATE'), "
+                    "has_database_privilege(current_user, current_database(), 'TEMP'), "
+                    "has_database_privilege(current_user, "
+                    "'cris_application_1_poc_dev', 'CONNECT'), "
+                    "has_schema_privilege(current_user, 'public', 'CREATE'), "
+                    "pg_has_role(current_user, 'cris_poc_test_owner', 'MEMBER')"
+                )
+            ).one()
+            assert not any(privileges)
+            role_flags = connection.execute(
+                text(
+                    "SELECT rolsuper, rolcreatedb, rolcreaterole, rolreplication, rolbypassrls "
+                    "FROM pg_roles WHERE rolname = current_user"
+                )
+            ).one()
+            assert not any(role_flags)
+            assert (
+                connection.execute(
+                    text(
+                        "SELECT count(*) FROM pg_tables "
+                        "WHERE schemaname NOT IN ('pg_catalog', 'information_schema')"
+                    )
+                ).scalar_one()
+                == 0
+            )
     finally:
         engine.dispose()
