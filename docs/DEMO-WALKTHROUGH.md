@@ -1,10 +1,10 @@
-# Cris Application 1 — presentation demo
+# CRIS ERP - frontend presentation
 
-Frontend-only mock demo, authorized 19 October 2026. No authentication, backend RBAC, persistence, real file storage, database schema or deployment changes. The role switcher changes presentation views, not security permissions. Seeded customers/personas/orders are fictional examples; dates use the labeled 19 October 2026 demo snapshot. Reloading resets the session.
+Seven-role frontend authorized 31 October 2026; expands the original four-role presentation. All example employees, projects and Work Orders are fictional. Records and selected files live only in browser memory; refresh/reset restores samples. No real login, backend RBAC, file upload service, persistent data, database or deployment. No camera/microphone access. See [frontend LLD](LLD-FRONTEND-WORKFLOW.md) for contracts, reference-source conflicts and outstanding business decisions.
 
-## Run
+## Open and run
 
-From the project folder:
+Open `cris erp new 1.code-workspace` in VS Code. From repository root:
 
 ```sh
 cd frontend
@@ -12,25 +12,33 @@ npm ci
 npm run dev
 ```
 
-Open **http://127.0.0.1:5173**. Keep the terminal running; Ctrl+C stops it. No API/database start is needed. The optional Foundation check is the preserved connectivity screen and is not part of the mock presentation. No external fonts/images or new application libraries are needed.
+Open **http://127.0.0.1:5173/**. No backend or database is required. Use **Explore employee workspace** to switch employees. The legacy four-role presentation remains at `?legacy=1`, with its original quantity workflow and optional Foundation check. It does not define the new workflow's completion rules.
 
-## Five-minute walkthrough
+## Full walkthrough
 
-1. **Admin:** show the overview, status counts, progress bars, action queue and shared activity. Explain the demo-data banner.
-2. **Accountant:** select Explore as → Accountant, then Create PO & work order. Enter Sterling Engineering, PO-STR-2601 and Precision support brackets. Keep 100 units and create. The new ID is WO-1047 after a fresh reset.
-3. **Designer:** switch roles, open WO-1047 and submit its ready-to-use sample filename with a note. A file picker is optional; only the filename is kept in memory, never file bytes. The diagram is an explicitly illustrative preview, not the file contents.
-4. **Admin:** open WO-1047. Optional rejection path: enter feedback and Request revision; Designer resubmits revision 2. Then Admin approves. The order becomes Ready for production.
-5. **Supervisor:** open WO-1047, name a production task and allocate 100 units. Record 40 completed units: progress becomes 40%. Record the remaining 60: status becomes Completed at 100%. Excess/negative/fractional quantities are blocked.
-6. **Admin:** show the updated order/progress and Activity timeline. Work orders also support search/status filtering; Customer POs link back to orders.
+1. **Accounts / Priya:** choose Create Work Order. The next number is a suggestion; replace it with a manual number if needed. Duplicate numbers show an error without closing the form. Select or add a project; enter PO, DC, both or leave references unspecified pending the final business rule; set start/due dates and Regular/Urgent priority. The demo routes new work to Nisha (Designer).
+2. **Designer / Nisha:** open the Work Order, then Drawings. Select or drop PDF, PNG, JPG/JPEG, DWG, DXF, STEP, STP or STF files, or focus the upload surface and paste a clipboard image. Save revisions stages a draft only in this browser session; close/reopen to see it. Remove unsubmitted attachments as needed. Forward drawing & Work Order to MD submits the next revision. Sample records have metadata only; their labels do not pretend actual files exist. Selected files have real session-only download links/image previews.
+3. **MD / Monish:** open Drawings and review the submitted revision. Request changes requires a short note. Designer revises/resubmits, preserving the earlier file and decision. Approve releases to Supervisor, not directly to an Operator.
+4. **Supervisor / Suresh:** open approved work and assign Arjun or Kiran individually. Labour hours can also be recorded against a named person/date/Work Order. External labour names are not ERP user accounts.
+5. **Assigned Operator:** only that Operator receives the new assignment. On Labour hours, enter a labour person's name, work date and positive hours. Forward through the Work Order panel or use the visible Forward Work Order button: select the order, allowed role, receiving employee and optional remarks. Operator forwards only to Fabricator.
+6. **Fabricator / Ravi:** forward to QC / Divya or directly to Accounts / Priya. The forwarding modal allows only those confirmed destinations. Both retain individual responsibility, timestamp and remarks.
+7. **QC / Divya:** receive from Fabricator and forward to Accounts. No inspection measurements, pass/fail, rework/scrap or additional approval stage is implied.
+8. **Accounts / Priya:** work received from Fabricator/QC appears at the Accounts stage. Set Billing/DC handling independently, record whether billed and set DC invoice Not recorded/Pending/Completed. A DC reference does not auto-complete an invoice. No invoice generation or automatic Work Order completion is added.
+9. **MD:** view the team's activity, assignment/forwarding history and labour register. Team & access changes mock role capabilities; those are not a security boundary. Work orders supports search/stage/priority filters and real CSV/XLSX downloads of the currently filtered visible records. CSV neutralizes formula cells; XLSX stores text as inline strings.
 
-Use Reset demo → Restore demo data before another presentation. It restores six seed orders, clears session changes and returns to Admin. Keep my changes cancels. Reload also restores the initial state. Avoid reload during a live workflow. This simplified demo workflow does not approve unresolved ERP business rules.
+Arjun and Kiran demonstrate separate Operator queues. The default Designer/Supervisor routing and single current owner are presentation choices, not approved production assignment policies. Duplicate Supervisor/Operator hour handling, real file limits/counts, MD/Admin mapping and production access policies still require review. No profit/net-profit values are present.
 
-## Important source files
+Reset demo -> Restore demo data clears only this browser session; Keep my changes cancels. Reload also restores the eight fictional initial orders.
 
-- `frontend/src/App.tsx`: sidebar/header, role/page selection and shared in-memory reducer state.
-- `frontend/src/demo/data.ts` / `types.ts`: fictional seed records, role personas and simple types/progress helpers.
-- `frontend/src/demo/workflow.ts`: PO/order creation, drawing review, task allocation and bounded quantity updates; activity and feedback are produced here.
-- `frontend/src/demo/Dashboard.tsx` / `ui.tsx`: reusable tables, cards, status badges, progress and icons.
-- `frontend/src/demo/OrderDialogs.tsx`: accessible native dialog forms for creation, drawing actions and production; no file transfer.
-- `frontend/src/HealthCheck.tsx`: existing health screen moved intact in behavior; demo startup does not mount it or call health APIs.
-- `frontend/src/styles.css`: responsive layout, mobile navigation and contained table scrolling. Profit and net profit are omitted everywhere; PO values appear only in Admin/Accountant presentation views, without claiming real access control.
+## Important files and checks
+
+- `src/ErpEntry.tsx`: selects new default or preserved legacy demo.
+- `src/erp/App.tsx`: application shell, employee views, role dashboards, filters, activity and mock access matrix.
+- `src/erp/model.ts`: typed in-memory data, numbering, assignment/approval/forwarding/hour/billing invariants and selectors.
+- `src/erp/OrderWorkspace.tsx`: editable Work Order form, draft/revision files, MD review, assignment, hours, Accounts and history.
+- `src/erp/ForwardOrder.tsx`: explicit permitted-route forwarding with individual recipient and remarks.
+- `src/erp/export.ts`: CSV and valid ZIP/OOXML XLSX generation without new runtime dependencies.
+- `src/erp/ui.tsx` / `erp.css`: accessible dialogs/icons and scoped responsive navy/soft-blue styling.
+- `tests/workflow.test.mjs`: pure-model, manual numbering, reference-format, draft/history and export checks.
+
+Run `npm test`, `npm run lint`, `npm run typecheck`, `npm run build` from `frontend/`. Browser verification results and Git evidence belong in [CHANGE_AUDIT.md](CHANGE_AUDIT.md).

@@ -2,9 +2,13 @@
 
 ## Presentation demo — frontend only
 
-From the project folder: `cd frontend`, `npm ci` (first setup), then `npm run dev`. Open **http://127.0.0.1:5173** in a browser, not `index.html` as a file. No backend or database is needed. Use the Explore as selector to switch Admin/Accountant/Designer/Supervisor. All operational data is mock, lives only in memory and resets on reload; no actual login, RBAC or file upload is implemented. Profit/net-profit values are not displayed in this demo. The original connectivity screen is preserved under Foundation check.
+Open **`cris erp new 1.code-workspace`** in VS Code. From the project folder, run `cd frontend`, `npm ci` on first setup, then `npm run dev`. Open **http://127.0.0.1:5173/**. No API/database start is needed.
 
-See the [short presentation walkthrough](docs/DEMO-WALKTHROUGH.md). Frontend verification: `npm run lint`, `npm run typecheck`, `npm run build` from `frontend/`.
+The default seven-role frontend covers MD, Accounts, Designer, Supervisor, individual Operators, Fabricator and QC. Use **Explore employee workspace** to change the demo employee. Accounts can enter a manual Work Order number or use the editable next-number suggestion, separate PO/DC references, projects, dates and priority. Designer supports paste/drop/select, session-only draft saving, revision history and MD review. Workshop employees have explicit Forward buttons with recipient/remarks, daily labour hours and both confirmed Fabricator routes. Accounts records Billing/DC and invoice completion separately; MD has mock access controls and CSV/XLSX exports.
+
+All examples are fictional and all changes/files stay in browser memory, resetting on reload. This is not authentication, enforceable RBAC, a private file service or persistent ERP implementation. It does not use camera/microphone APIs. The original four-role presentation is preserved at **http://127.0.0.1:5173/?legacy=1**, including its optional Foundation check. Profit/net-profit values remain absent.
+
+See the [walkthrough and reference-feature decisions](docs/DEMO-WALKTHROUGH.md) and [frontend LLD](docs/LLD-FRONTEND-WORKFLOW.md). From `frontend/`, run `npm test`, `npm run lint`, `npm run typecheck` and `npm run build`.
 
 ## Backend foundation
 
@@ -51,7 +55,7 @@ npm run build
 npm run dev
 ```
 
-Open `http://127.0.0.1:5173`. The page checks API liveness and database connectivity independently; **Check again** retries both. Vite proxies `/api` to loopback port 8000. Each request has a five-second browser timeout and is cancelled on unmount/retry. A browser timeout can expire before the database's combined checkout/connect/query limits; the page reports unavailable, not an internal error.
+For the optional connectivity screen, open `http://127.0.0.1:5173/?legacy=1` and select Foundation check. That screen checks API liveness and database connectivity independently; **Check again** retries both. Vite proxies `/api` to loopback port 8000. Each request has a five-second browser timeout and is cancelled on unmount/retry. A browser timeout can expire before the database's combined checkout/connect/query limits; the page reports unavailable, not an internal error.
 
 Read-only local probes:
 
@@ -64,7 +68,7 @@ Live returns 200 `{"status":"ok"}` without a DB connection. Ready executes `SELE
 
 ## Important files and functions
 
-- `frontend/src/main.tsx` mounts React; `App.tsx` shows health states; `api.ts` validates the public API URL and performs bounded checks. CSS and lint/type/build configuration stay separate.
+- `frontend/src/main.tsx` mounts React through `ErpEntry.tsx`; `src/erp/` contains the default seven-role frontend, pure workflow model, dialogs, export utilities and scoped styles. `src/App.tsx` and `src/demo/` preserve the original presentation. `HealthCheck.tsx` and `api.ts` preserve optional health probes.
 - `backend/app/main.py`: `create_app` validates settings, constructs a lazy engine/session factory and wires routes/CORS; shutdown disposes the engine.
 - `config.py`: `Settings` validates environment values; `load_settings` turns failures into a generic safe startup error. `db.py`: `build_engine` configures pooling/timeouts; `get_db` yields one session, rolls back unfinished work and always closes it. Future write services must explicitly commit.
 - `health.py` contains only liveness/readiness handlers. `models.py` contains Base metadata with naming conventions and **no tables**.
