@@ -4,11 +4,11 @@
 
 Open **`cris erp new 1.code-workspace`** in VS Code. From the project folder, run `cd frontend`, `npm ci` on first setup, then `npm run dev`. Open **http://127.0.0.1:5173/**. No API/database start is needed.
 
-The default seven-role frontend covers MD, Accounts, Designer, Supervisor, individual Operators, Fabricator and QC. Use **Explore employee workspace** to change the demo employee. Accounts can enter a manual Work Order number or use the editable next-number suggestion, separate PO/DC references, projects, dates and priority. Designer supports paste/drop/select, session-only draft saving, revision history and MD review. Workshop employees have explicit Forward buttons with recipient/remarks, daily labour hours and both confirmed Fabricator routes. Accounts records Billing/DC and invoice completion separately; MD has mock access controls and CSV/XLSX exports.
+The default frontend covers both MD/Admin accounts, Accountant, Designer, Supervisor, individual Machine Operators, Fabricator/Fitter and Quality Control. Use **Demo account - switch employee** at the top. The latest frontend includes task-first dashboards, editable Work Order numbering, PO-or-DC validation, project types/quantity/units, manually selected recipients, MD drawing approval, shared labour records, Report Issue, individual demo permissions and Invoice Completed tracking. The original four-role demo remains at `?legacy=1`.
 
-All examples are fictional and all changes/files stay in browser memory, resetting on reload. This is not authentication, enforceable RBAC, a private file service or persistent ERP implementation. It does not use camera/microphone APIs. The original four-role presentation is preserved at **http://127.0.0.1:5173/?legacy=1**, including its optional Foundation check. Profit/net-profit values remain absent.
+All records are fictional. Changes and selected files stay in browser memory and reset on refresh. No real login, backend RBAC or persistent/private file service is implemented. Camera/microphone APIs are not used, and profit/net-profit values are absent. No backend/database or deployment work is included in this prototype revision.
 
-See the [walkthrough and reference-feature decisions](docs/DEMO-WALKTHROUGH.md) and [frontend LLD](docs/LLD-FRONTEND-WORKFLOW.md). From `frontend/`, run `npm test`, `npm run lint`, `npm run typecheck` and `npm run build`.
+See the [walkthrough](docs/DEMO-WALKTHROUGH.md), [frontend LLD](docs/LLD-FRONTEND-WORKFLOW.md) and [developer audit](docs/CHANGE_AUDIT.md). From `frontend/`, run `npm test`, `npm run lint`, `npm run typecheck` and `npm run build`.
 
 ## Backend foundation
 

@@ -1,39 +1,55 @@
-import type { WorkOrder } from "./model";
-import { employee, totalHours } from "./model";
+import type { Employee, WorkOrder } from "./model";
+import {
+  employee,
+  employees,
+  totalHours,
+  activeAssignments,
+  workStatus,
+} from "./model";
 export const headers = [
   "Work order",
   "Project",
+  "Project type",
+  "Required quantity",
+  "Unit",
   "PO number",
   "DC number",
   "Start date",
   "Due date",
   "Priority",
   "Stage",
+  "Status",
   "Assigned employee",
   "Labour hours",
   "Billed",
   "DC invoice",
 ];
-export const rows = (orders: WorkOrder[]) =>
+export const rows = (orders: WorkOrder[], people: Employee[] = employees) =>
   orders.map((o) => [
     o.id,
     o.project,
+    o.projectType,
+    o.quantity,
+    o.unit,
     o.po,
     o.dc,
     o.start,
     o.due,
     o.priority,
     o.stage,
-    employee(o.ownerId).name,
+    workStatus(o),
+    activeAssignments(o)
+      .map((a) => employee(a.employeeId, people).name)
+      .join("; "),
     totalHours(o),
     o.billing.billed,
-    o.billing.dc ? o.billing.invoice : "Not applicable",
+    o.billing.invoice,
   ]);
 export const safeCell = (value: unknown) =>
   /^[\s]*[=+\-@\t\r]/.test(String(value)) ? `'${value}` : String(value);
-export const csv = (orders: WorkOrder[]) =>
+export const csv = (orders: WorkOrder[], people: Employee[] = employees) =>
   "\uFEFF" +
-  [headers, ...rows(orders)]
+  [headers, ...rows(orders, people)]
     .map((row) =>
       row.map((cell) => `"${safeCell(cell).replaceAll('"', '""')}"`).join(","),
     )
@@ -56,8 +72,11 @@ function crc32(bytes: Uint8Array) {
   return (crc ^ -1) >>> 0;
 }
 // Minimal uncompressed ZIP/OOXML workbook. All text is an inline string, never a formula.
-export function xlsx(orders: WorkOrder[]): Uint8Array {
-  const sheet = [headers, ...rows(orders)]
+export function xlsx(
+  orders: WorkOrder[],
+  people: Employee[] = employees,
+): Uint8Array {
+  const sheet = [headers, ...rows(orders, people)]
     .map(
       (row, i) =>
         `<row r="${i + 1}">${row.map((v, j) => `<c r="${String.fromCharCode(65 + j)}${i + 1}" ${typeof v === "number" ? 't="n"' : 't="inlineStr"'}>${typeof v === "number" ? `<v>${v}</v>` : `<is><t xml:space="preserve">${xml(v)}</t></is>`}</c>`).join("")}</row>`,
@@ -72,7 +91,7 @@ export function xlsx(orders: WorkOrder[]): Uint8Array {
       '<?xml version="1.0"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Work Orders" sheetId="1" r:id="rId1"/></sheets></workbook>',
     "xl/_rels/workbook.xml.rels":
       '<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>',
-    "xl/worksheets/sheet1.xml": `<?xml version="1.0" encoding="UTF-8"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" state="frozen"/></sheetView></sheetViews><cols><col min="1" max="12" width="24" customWidth="1"/></cols><sheetData>${sheet}</sheetData><autoFilter ref="A1:L${orders.length + 1}"/></worksheet>`,
+    "xl/worksheets/sheet1.xml": `<?xml version="1.0" encoding="UTF-8"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" state="frozen"/></sheetView></sheetViews><cols><col min="1" max="16" width="24" customWidth="1"/></cols><sheetData>${sheet}</sheetData><autoFilter ref="A1:P${orders.length + 1}"/></worksheet>`,
   };
   const enc = new TextEncoder(),
     chunks: Uint8Array[] = [],
@@ -122,9 +141,15 @@ export function xlsx(orders: WorkOrder[]): Uint8Array {
   }
   return result;
 }
-export function download(orders: WorkOrder[], format: "csv" | "xlsx") {
+export function download(
+  orders: WorkOrder[],
+  format: "csv" | "xlsx",
+  people: Employee[] = employees,
+) {
   const body =
-    format === "csv" ? csv(orders) : (xlsx(orders).buffer as ArrayBuffer);
+    format === "csv"
+      ? csv(orders, people)
+      : (xlsx(orders, people).buffer as ArrayBuffer);
   const blob = new Blob([body], {
       type:
         format === "csv"

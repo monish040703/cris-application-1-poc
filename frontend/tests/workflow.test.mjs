@@ -23,218 +23,307 @@ const exportSource = compile(
 const ex = await import(
   "data:text/javascript;base64," + Buffer.from(exportSource).toString("base64")
 );
-const sampleFile = {
-  id: "test-file",
+const get = (s, id) => s.orders.find((o) => o.id === id);
+const base = {
+  project: "Demo support frame",
+  po: "PO-DEMO-1",
+  dc: "",
+  start: "2026-11-02",
+  due: "2026-11-09",
+  priority: "Regular",
+  projectType: "Fabrication",
+  quantity: 100,
+  unit: "pieces",
+};
+const file = {
+  id: "file-test",
   name: "drawing.pdf",
   size: 123,
   type: "application/pdf",
 };
-const order = (state, id) => state.orders.find((o) => o.id === id);
-function submit(s, id = "WO-1046") {
-  return m.reducer(s, {
-    type: "drawing",
-    actorId: "designer",
-    id,
-    files: [sampleFile],
-    note: "Revision for review",
-  });
-}
-function review(s, id, approve = true, note = "Approved") {
-  return m.reducer(s, {
-    type: "review",
-    actorId: "md",
-    id,
-    revisionId: m.currentRevision(order(s, id)).id,
-    approve,
-    note,
-  });
-}
-const create = (s, po = "", dc = "") =>
+const create = (s, fields = {}) =>
   m.reducer(s, {
     type: "create",
     actorId: "accounts",
-    order: {
-      project: "New project",
-      po,
-      dc,
-      start: "2026-10-31",
-      due: "2026-11-07",
-      priority: "Urgent",
-    },
+    order: { ...base, ...fields },
   });
-test("PO-only, DC-only, both and unspecified references remain independent", () => {
-  for (const [po, dc] of [
-    ["PO-1", ""],
-    ["", "DC-1"],
-    ["PO-1", "DC-1"],
-    ["", ""],
+const forward = (s, id, actorId, to, recipientId, remarks = "") =>
+  m.reducer(s, { type: "forward", actorId, id, to, recipientId, remarks });
+const submit = (s, id, actorId = "designer", recipientId = "md") =>
+  m.reducer(s, {
+    type: "drawing",
+    actorId,
+    id,
+    files: [file],
+    note: "Review this revision",
+    recipientId,
+  });
+const review = (s, id, approve = true, note = "Approved", actorId = "md") =>
+  m.reducer(s, {
+    type: "review",
+    actorId,
+    id,
+    revisionId: m.currentRevision(get(s, id)).id,
+    approve,
+    note,
+  });
+const person = (s, id) => m.employee(id, s.employees);
+test("requires PO or DC, supports either and both without inferring invoices", () => {
+  for (const refs of [
+    { po: "P1", dc: "" },
+    { po: "", dc: "D1" },
+    { po: "P1", dc: "D1" },
   ]) {
-    const s = create(m.initialState(), po, dc);
-    assert.equal(s.error, false);
-    assert.equal(s.orders[0].po, po);
-    assert.equal(s.orders[0].dc, dc);
+    const s = create(m.initialState(), refs);
+    assert(!s.error);
     assert.equal(s.orders[0].billing.invoice, "Not recorded");
   }
+  assert(create(m.initialState(), { po: "", dc: "" }).error);
 });
-test("new projects enter dropdown and unauthorized creation leaves records unchanged", () => {
-  const initial = m.initialState(),
-    s = create(initial);
+test("creation stays with Accountant until an explicit first handoff", () => {
+  const s = create(m.initialState());
+  assert(!s.error);
+  assert.equal(s.orders[0].stage, "Accounts");
+  assert.equal(s.orders[0].ownerId, "accounts");
+  assert.equal(s.orders[0].billingReady, false);
+  assert.equal(s.orders[0].transfers.length, 0);
+});
+test("Accountant selects Designer or either equivalent MD recipient", () => {
+  for (const [to, id] of [
+    ["Designer", "designer"],
+    ["MD", "md"],
+    ["MD", "md2"],
+  ]) {
+    let s = create(m.initialState());
+    const wo = s.orders[0].id;
+    s = forward(s, wo, "accounts", to, id);
+    assert(!s.error);
+    assert.equal(get(s, wo).ownerId, id);
+    assert.equal(get(s, wo).assignments.length, 2);
+  }
+});
+test("project type, quantity and custom units are preserved and reusable", () => {
+  const s = create(m.initialState(), {
+    project: "New project",
+    projectType: "Custom machining",
+    quantity: 12.5,
+    unit: "custom unit",
+  });
+  assert(!s.error);
   assert(s.projects.includes("New project"));
-  const denied = m.reducer(initial, {
+  assert(s.projectTypes.includes("Custom machining"));
+  assert(s.units.includes("custom unit"));
+  assert.equal(s.orders[0].quantity, 12.5);
+  for (const quantity of [0, -1, NaN, Infinity])
+    assert(create(m.initialState(), { quantity }).error);
+});
+test("manual Work Order numbers and editable next-number suggestions survive", () => {
+  const initial = m.initialState();
+  assert.equal(m.suggestWorkOrderNumber(initial.orders), "WO-1049");
+  const s = create(initial, { workOrderNumber: "CRIS/2026/001" });
+  assert(!s.error);
+  assert.equal(s.orders[0].id, "CRIS/2026/001");
+  assert.equal(m.suggestWorkOrderNumber(s.orders), "WO-1049");
+  assert(create(initial, { workOrderNumber: " wo-1048 " }).error);
+});
+test("creation rejects invalid dates and unauthorized employees", () => {
+  assert(create(m.initialState(), { due: "2026-10-01" }).error);
+  const s = m.reducer(m.initialState(), {
     type: "create",
     actorId: "operator-a",
-    order: s.orders[0],
-  });
-  assert(denied.error);
-  assert.deepEqual(denied.orders, initial.orders);
-});
-test("drawing approval gates Operator assignment", () => {
-  const s = m.reducer(m.initialState(), {
-    type: "assign",
-    actorId: "supervisor",
-    id: "WO-1047",
-    employeeId: "operator-a",
+    order: base,
   });
   assert(s.error);
-  assert.equal(order(s, "WO-1047").stage, "MD");
+  assert.equal(s.orders.length, 8);
 });
-test("rejected drawing, note and files survive revision and approval", () => {
-  let s = submit(m.initialState());
-  assert.equal(order(s, "WO-1046").stage, "MD");
-  s = review(s, "WO-1046", false, "Change hole spacing");
-  assert.equal(order(s, "WO-1046").stage, "Designer");
-  s = submit(s);
+test("production destinations are unavailable before drawing approval", () => {
+  let s = create(m.initialState());
+  const id = s.orders[0].id;
+  for (const to of ["Supervisor", "Operator", "Fabricator", "QC"])
+    assert(
+      !m.allowedDestinations(s, get(s, id), person(s, "accounts")).includes(to),
+    );
+  s = forward(s, id, "accounts", "MD", "md");
+  assert(forward(s, id, "md", "Supervisor", "supervisor").error);
+  assert(
+    m.reducer(s, {
+      type: "assign",
+      actorId: "supervisor",
+      id,
+      employeeId: "operator-a",
+    }).error,
+  );
+});
+test("revision requests require notes and preserve earlier drawing files and decisions", () => {
+  let s = submit(m.initialState(), "WO-1046");
+  assert(review(s, "WO-1046", false, " ").error);
+  s = review(s, "WO-1046", false, "Clarify spacing");
+  s = submit(s, "WO-1046");
   s = review(s, "WO-1046");
-  const o = order(s, "WO-1046");
+  const o = get(s, "WO-1046");
   assert.equal(o.revisions.length, 2);
-  assert.equal(o.revisions[0].reviewNote, "Change hole spacing");
+  assert.equal(o.revisions[0].reviewNote, "Clarify spacing");
   assert.equal(o.revisions[0].files[0].name, "drawing.pdf");
   assert.equal(o.revisions[1].decision, "Approved");
-  assert.equal(o.stage, "Supervisor");
+  assert.equal(o.stage, "MD");
+  s = forward(s, o.id, "md", "Supervisor", "supervisor");
+  assert.equal(get(s, o.id).stage, "Supervisor");
 });
-test("empty changes-request note and stale revision approval are denied", () => {
-  let s = submit(m.initialState());
-  const rev = m.currentRevision(order(s, "WO-1046"));
-  assert(review(s, "WO-1046", false, " ").error);
+test("stale review or duplicate drawing submission cannot change the current revision", () => {
+  let s = submit(m.initialState(), "WO-1046");
+  const old = m.currentRevision(get(s, "WO-1046")).id;
   s = review(s, "WO-1046", false, "Revise");
-  s = submit(s);
-  const stale = m.reducer(s, {
-    type: "review",
-    actorId: "md",
-    id: "WO-1046",
-    revisionId: rev.id,
-    approve: true,
-    note: "",
-  });
-  assert(stale.error);
-  assert.equal(order(stale, "WO-1046").stage, "MD");
-});
-test("Operator queues and forwarding isolate individual employees", () => {
-  const s = m.initialState();
+  s = submit(s, "WO-1046");
   assert(
-    !m
-      .visibleOrders(s, m.employee("operator-b"))
-      .some((o) => o.id === "WO-1048"),
+    m.reducer(s, {
+      type: "review",
+      actorId: "md",
+      id: "WO-1046",
+      revisionId: old,
+      approve: true,
+      note: "",
+    }).error,
   );
-  const wrong = m.reducer(s, {
-    type: "forward",
-    actorId: "operator-b",
-    id: "WO-1048",
-    to: "Fabricator",
-    recipientId: "fabricator",
-  });
-  assert(wrong.error);
-  const right = m.reducer(s, {
-    type: "forward",
-    actorId: "operator-a",
-    id: "WO-1048",
-    to: "Fabricator",
-    recipientId: "fabricator",
-  });
-  assert.equal(order(right, "WO-1048").ownerId, "fabricator");
-  assert.equal(order(right, "WO-1048").transfers[0].actorId, "operator-a");
-  assert(order(right, "WO-1048").assignments[0].endedAt);
+  assert(submit(s, "WO-1046").error);
 });
-test("Supervisor assigns approved work to a specific Operator", () => {
-  const s = m.reducer(m.initialState(), {
+test("MD 1 and MD 2 have the same default operational/Admin capabilities", () => {
+  const s = m.initialState();
+  for (const capability of m.capabilities) {
+    assert.equal(m.can(s, person(s, "md"), capability), true);
+    assert.equal(m.can(s, person(s, "md2"), capability), true);
+  }
+});
+test("MD can upload a drawing directly, submit and approve without inventing extra stages", () => {
+  let s = create(m.initialState());
+  const id = s.orders[0].id;
+  s = forward(s, id, "accounts", "MD", "md2");
+  s = submit(s, id, "md2", "md2");
+  assert(!s.error);
+  assert(submit(s, id, "md2", "md2").error);
+  s = review(s, id, true, "Reviewed", "md2");
+  assert(!s.error);
+  s = forward(s, id, "md2", "Supervisor", "supervisor");
+  assert.equal(get(s, id).stage, "Supervisor");
+});
+test("saved drawing drafts reopen without creating a submitted revision", () => {
+  let s = m.reducer(m.initialState(), {
+    type: "saveDrawingDraft",
+    actorId: "designer",
+    id: "WO-1046",
+    files: [file],
+    note: "Draft",
+  });
+  assert(!s.error);
+  assert.equal(get(s, "WO-1046").revisions.length, 0);
+  assert.equal(get(s, "WO-1046").drawingDraft.note, "Draft");
+  s = submit(s, "WO-1046");
+  assert.equal(get(s, "WO-1046").drawingDraft, undefined);
+});
+test("preserves all referenced CAD/image formats and rejects unsupported names", () => {
+  for (const ext of [
+    "pdf",
+    "png",
+    "jpg",
+    "jpeg",
+    "dwg",
+    "dxf",
+    "step",
+    "stp",
+    "stf",
+  ])
+    assert(m.validFile(`drawing.${ext}`));
+  assert(!m.validFile("drawing.exe"));
+});
+test("Supervisor assigns an individual Operator and their inbox updates", () => {
+  let s = m.reducer(m.initialState(), {
     type: "assign",
     actorId: "supervisor",
     id: "WO-1045",
     employeeId: "operator-b",
   });
-  assert.equal(s.error, false);
-  assert.equal(order(s, "WO-1045").stage, "Operator");
-  assert.equal(order(s, "WO-1045").ownerId, "operator-b");
+  assert(!s.error);
+  assert(m.isAssigned(get(s, "WO-1045"), person(s, "operator-b")));
+  assert(
+    !m
+      .visibleOrders(s, person(s, "operator-a"))
+      .some((o) => o.id === "WO-1045"),
+  );
 });
-test("Fabricator can route through QC or directly to Accounts", () => {
-  for (const [to, recipientId] of [
+test("Operator may forward to Fabricator or directly to Accounts", () => {
+  for (const [to, recipient] of [
+    ["Fabricator", "fabricator"],
+    ["Accounts", "accounts"],
+  ]) {
+    const s = forward(m.initialState(), "WO-1048", "operator-a", to, recipient);
+    assert(!s.error);
+    assert.equal(get(s, "WO-1048").stage, to);
+    assert.equal(get(s, "WO-1048").billingReady, to === "Accounts");
+  }
+});
+test("Fabricator routes through QC or directly to Accounts; QC forwards to Accounts", () => {
+  for (const [to, id] of [
     ["QC", "qc"],
     ["Accounts", "accounts"],
   ]) {
-    let s = m.reducer(m.initialState(), {
-      type: "forward",
-      actorId: "fabricator",
-      id: "WO-1044",
-      to,
-      recipientId,
-    });
-    assert.equal(s.error, false);
-    assert.equal(order(s, "WO-1044").stage, to);
-    if (to === "QC") {
-      s = m.reducer(s, {
-        type: "forward",
-        actorId: "qc",
-        id: "WO-1044",
-        to: "Accounts",
-        recipientId: "accounts",
-      });
-      assert.equal(order(s, "WO-1044").stage, "Accounts");
-    }
+    let s = forward(m.initialState(), "WO-1044", "fabricator", to, id);
+    assert(!s.error);
+    if (to === "QC") s = forward(s, "WO-1044", "qc", "Accounts", "accounts");
+    assert.equal(get(s, "WO-1044").billingReady, true);
   }
 });
-test("incorrect-stage route and mismatched recipient are denied", () => {
-  const s = m.initialState();
-  for (const [to, recipientId] of [
-    ["Accounts", "accounts"],
-    ["Fabricator", "qc"],
-  ]) {
-    assert(
-      m.reducer(s, {
-        type: "forward",
-        actorId: "operator-a",
-        id: "WO-1048",
-        to,
-        recipientId,
-      }).error,
-    );
-  }
+test("another Operator and wrong-role recipients cannot forward a task", () => {
+  assert(
+    forward(
+      m.initialState(),
+      "WO-1048",
+      "operator-b",
+      "Fabricator",
+      "fabricator",
+    ).error,
+  );
+  assert(
+    forward(m.initialState(), "WO-1048", "operator-a", "Fabricator", "qc")
+      .error,
+  );
 });
-test("daily hours record person/date/actor without creating an ERP user", () => {
-  const initial = m.initialState();
-  const s = m.reducer(initial, {
+test("shared Supervisor hours remain visible to Operator without duplicate entry", () => {
+  let s = m.reducer(m.initialState(), {
     type: "hours",
-    actorId: "operator-a",
-    id: "WO-1048",
-    person: "External labour person",
-    date: "2026-10-31",
-    hours: 7.25,
+    actorId: "supervisor",
+    id: "WO-1045",
+    person: "External labour",
+    date: "2026-11-02",
+    hours: 7.5,
   });
   assert(!s.error);
-  const h = order(s, "WO-1048").hours.at(-1);
-  assert.equal(h.person, "External labour person");
-  assert.equal(h.actorId, "operator-a");
-  assert.equal(h.hours, 7.25);
-  assert.equal(m.employees.length, 8);
+  s = m.reducer(s, {
+    type: "assign",
+    actorId: "supervisor",
+    id: "WO-1045",
+    employeeId: "operator-a",
+  });
+  assert.equal(get(s, "WO-1045").hours.length, 1);
+  s = m.reducer(s, {
+    type: "hours",
+    actorId: "operator-a",
+    id: "WO-1045",
+    person: " external   labour ",
+    date: "2026-11-02",
+    hours: 7.5,
+  });
+  assert(s.error);
+  assert.equal(get(s, "WO-1045").hours.length, 1);
+  assert(!s.employees.some((e) => e.name === "External labour"));
 });
-test("negative, zero, infinite hours and another Operator work are denied", () => {
-  for (const hours of [0, -1, Infinity, NaN])
+test("hours require a positive finite value and work visibility", () => {
+  for (const hours of [0, -1, NaN, Infinity])
     assert(
       m.reducer(m.initialState(), {
         type: "hours",
         actorId: "operator-a",
         id: "WO-1048",
         person: "Mani",
-        date: "2026-10-31",
+        date: "2026-11-02",
         hours,
       }).error,
     );
@@ -244,172 +333,219 @@ test("negative, zero, infinite hours and another Operator work are denied", () =
       actorId: "operator-b",
       id: "WO-1048",
       person: "Mani",
-      date: "2026-10-31",
+      date: "2026-11-02",
       hours: 1,
     }).error,
   );
 });
-test("DC reference never automatically marks billed or invoice completed", () => {
-  const s = create(m.initialState(), "", "DC-100");
-  assert.equal(s.orders[0].billing.billed, "Not checked");
-  assert.equal(s.orders[0].billing.invoice, "Not recorded");
-});
-test("Accounts independently records billed and DC invoice status", () => {
+test("issues retain associated Work Order, reporting employee and time without escalation", () => {
   const s = m.reducer(m.initialState(), {
-    type: "billing",
-    actorId: "accounts",
-    id: "WO-1042",
-    billing: { billing: true, dc: true, billed: "No", invoice: "Pending" },
+    type: "issue",
+    actorId: "operator-a",
+    id: "WO-1048",
+    description: "Drawing is unclear.",
   });
-  assert.equal(s.error, false);
-  assert.equal(order(s, "WO-1042").billing.billed, "No");
-  assert.equal(order(s, "WO-1042").billing.invoice, "Pending");
-  assert(
-    m.reducer(s, {
+  assert(!s.error);
+  const o = get(s, "WO-1048");
+  assert.equal(o.issues[0].actorId, "operator-a");
+  assert.equal(o.issues[0].description, "Drawing is unclear.");
+  assert(o.issues[0].at);
+  assert.equal(o.stage, "Operator");
+  assert(m.visibleOrders(s, person(s, "md")).some((o) => o.issues.length));
+});
+test("forward history records time spent, recipient and optional note", () => {
+  let s = m.initialState();
+  get(s, "WO-1048").assignments[0].at = new Date(
+    Date.now() - 125000,
+  ).toISOString();
+  s = forward(
+    s,
+    "WO-1048",
+    "operator-a",
+    "Fabricator",
+    "fabricator",
+    "Use approved revision.",
+  );
+  const t = get(s, "WO-1048").transfers.at(-1);
+  assert.equal(t.elapsedMinutes, 2);
+  assert.equal(t.remarks, "Use approved revision.");
+  assert.equal(t.recipientId, "fabricator");
+});
+test("separate active assignments stay visible and forwarding closes only the relevant task", () => {
+  let s = m.initialState(),
+    o = get(s, "WO-1048");
+  o.assignments.push({
+    id: "parallel",
+    employeeId: "operator-b",
+    assignedBy: "supervisor",
+    stage: "Operator",
+    at: new Date().toISOString(),
+  });
+  assert(m.isAssigned(o, person(s, "operator-b")));
+  s = forward(s, o.id, "operator-b", "Accounts", "accounts");
+  assert(!s.error);
+  const active = m.activeAssignments(get(s, o.id));
+  assert(active.some((a) => a.employeeId === "operator-a"));
+  assert(active.some((a) => a.employeeId === "accounts"));
+  assert(!active.some((a) => a.employeeId === "operator-b"));
+});
+test("only invoice completion marks the Work Order fully completed, for Billing or DC", () => {
+  for (const dc of [false, true]) {
+    let s = m.initialState();
+    const id = "WO-1042";
+    assert(!m.completed(get(s, id)));
+    s = m.reducer(s, {
       type: "billing",
       actorId: "accounts",
-      id: "WO-1048",
-      billing: order(s, "WO-1042").billing,
-    }).error,
-  );
+      id,
+      billing: { billing: !dc, dc, billed: "Yes", invoice: "Pending" },
+    });
+    assert(!m.completed(get(s, id)));
+    s = m.reducer(s, {
+      type: "billing",
+      actorId: "accounts",
+      id,
+      billing: { billing: !dc, dc, billed: "Yes", invoice: "Completed" },
+    });
+    assert(m.completed(get(s, id)));
+    assert.equal(m.workStatus(get(s, id)), "Completed");
+  }
 });
-test("permission edits require MD and revocation removes capability", () => {
-  const s = m.reducer(m.initialState(), {
-    type: "grant",
+test("new PO/DC records cannot be completed before reaching Billing", () => {
+  let s = create(m.initialState());
+  s = m.reducer(s, {
+    type: "billing",
+    actorId: "accounts",
+    id: s.orders[0].id,
+    billing: { billing: true, dc: false, billed: "Yes", invoice: "Completed" },
+  });
+  assert(s.error);
+});
+test("Admin creates employees, roles and individual export grants using demo state", () => {
+  let s = m.reducer(m.initialState(), {
+    type: "createEmployee",
     actorId: "md",
-    role: "Accounts",
-    capability: "allWork",
+    name: "New Demo Operator",
+    role: "Operator",
+  });
+  assert(!s.error);
+  const e = s.employees.at(-1);
+  assert.equal(e.active, true);
+  s = m.reducer(s, {
+    type: "userGrant",
+    actorId: "md",
+    employeeId: e.id,
+    capability: "export",
+    enabled: true,
+  });
+  assert(m.can(s, person(s, e.id), "export"));
+  assert(!m.can(s, person(s, "operator-a"), "export"));
+  s = m.reducer(s, {
+    type: "userGrant",
+    actorId: "md",
+    employeeId: e.id,
+    capability: "export",
     enabled: false,
   });
-  assert(!m.can(s, m.employee("accounts"), "allWork"));
+  assert(!m.can(s, person(s, e.id), "export"));
+});
+test("role updates preserve employee identity; deactivated recipients are not selectable", () => {
+  let s = m.reducer(m.initialState(), {
+    type: "updateEmployee",
+    actorId: "md",
+    employeeId: "operator-b",
+    role: "Designer",
+    active: true,
+  });
+  assert.equal(person(s, "operator-b").role, "Designer");
+  s = m.reducer(s, {
+    type: "updateEmployee",
+    actorId: "md",
+    employeeId: "fabricator",
+    role: "Fabricator",
+    active: false,
+  });
   assert(
-    m.reducer(s, {
-      type: "grant",
-      actorId: "accounts",
-      role: "Accounts",
-      capability: "approve",
-      enabled: true,
-    }).error,
+    !m
+      .allowedDestinations(s, get(s, "WO-1048"), person(s, "operator-a"))
+      .includes("Fabricator"),
   );
-  assert(
-    m.reducer(s, {
-      type: "grant",
-      actorId: "md",
-      role: "MD",
+  assert(forward(s, "WO-1048", "operator-a", "Fabricator", "fabricator").error);
+});
+test("non-Admins cannot change accounts/permissions or escalate their access", () => {
+  for (const action of [
+    { type: "createEmployee", name: "Fake Admin", role: "MD" },
+    {
+      type: "userGrant",
+      employeeId: "operator-a",
       capability: "access",
-      enabled: false,
-    }).error,
-  );
+      enabled: true,
+    },
+    { type: "grant", role: "Operator", capability: "approve", enabled: true },
+  ])
+    assert(
+      m.reducer(m.initialState(), { ...action, actorId: "operator-a" }).error,
+    );
 });
-test("existing file formats preserved; unsupported executable rejected", () => {
-  for (const ext of ["pdf", "png", "jpg", "jpeg", "dwg", "dxf"])
-    assert(m.validFile(`drawing.${ext}`));
-  assert(!m.validFile("drawing.exe"));
+test("request identity prevents accidental duplicate issues and handoffs", () => {
+  const action = {
+    type: "issue",
+    actorId: "operator-a",
+    id: "WO-1048",
+    description: "One report",
+    requestId: "one-request",
+  };
+  let s = m.reducer(m.initialState(), action);
+  s = m.reducer(s, action);
+  assert.equal(get(s, "WO-1048").issues.length, 1);
+  assert.equal(s.events.filter((e) => e.title === "Issue reported").length, 1);
 });
-test("CSV quotes fields and neutralizes spreadsheet formulas", () => {
+test("CSV escapes formula text and correctly exports new employee names", () => {
   const s = m.initialState();
   s.orders[0].project = '=HYPERLINK("bad")';
-  const csv = ex.csv(s.orders);
+  const csv = ex.csv(s.orders, s.employees);
   assert(csv.includes('"\'=HYPERLINK(""bad"")"'));
   assert.equal(csv.split("\r\n").length, 9);
+  assert(csv.includes("Arjun Kumar"));
 });
-test("XLSX is an OOXML ZIP with inline text and no formula elements", () => {
+test("XLSX remains a ZIP/OOXML workbook with text cells, not formulas", () => {
   const s = m.initialState();
   s.orders[0].project = "=1+1";
-  const bytes = ex.xlsx(s.orders),
-    body = new TextDecoder().decode(bytes);
+  const bytes = ex.xlsx(s.orders, s.employees),
+    text = new TextDecoder().decode(bytes);
   assert.equal(new DataView(bytes.buffer).getUint32(0, true), 0x04034b50);
-  assert(body.includes("[Content_Types].xml"));
-  assert(body.includes("xl/worksheets/sheet1.xml"));
-  assert(body.includes('<t xml:space="preserve">=1+1</t>'));
-  assert(!body.includes("<f>"));
+  assert(text.includes("xl/worksheets/sheet1.xml"));
+  assert(text.includes('<t xml:space="preserve">=1+1</t>'));
+  assert(!text.includes("<f>"));
   assert.equal(
     new DataView(bytes.buffer).getUint32(bytes.length - 22, true),
     0x06054b50,
   );
 });
-test("suggested Work Order number is editable and manual numbers are preserved", () => {
-  const initial = m.initialState();
-  assert.equal(m.suggestWorkOrderNumber(initial.orders), "WO-1049");
-  const s = m.reducer(initial, {
-    type: "create",
-    actorId: "accounts",
-    order: {
-      workOrderNumber: "CRIS/2026/001",
-      project: "Custom numbering",
-      po: "",
-      dc: "",
-      start: "2026-10-31",
-      due: "2026-11-07",
-      priority: "Regular",
-    },
-  });
-  assert(!s.error);
-  assert.equal(s.orders[0].id, "CRIS/2026/001");
-  assert.equal(m.suggestWorkOrderNumber(s.orders), "WO-1049");
-});
-test("manual duplicates are rejected case-insensitively without creating a record", () => {
-  const initial = m.initialState();
-  const s = m.reducer(initial, {
-    type: "create",
-    actorId: "accounts",
-    order: {
-      workOrderNumber: " wo-1048 ",
-      project: "Custom numbering",
-      po: "",
-      dc: "",
-      start: "2026-10-31",
-      due: "2026-11-07",
-      priority: "Regular",
-    },
-  });
-  assert(s.error);
-  assert.equal(s.orders.length, initial.orders.length);
-});
-test("reference repository CAD formats STEP, STP and STF preserve their original names", () => {
-  for (const extension of ["STEP", "STP", "STF"]) {
-    const name = `assembly.${extension}`;
-    assert(m.validFile(name));
-    const s = m.reducer(m.initialState(), {
-      type: "drawing",
-      actorId: "designer",
-      id: "WO-1046",
-      files: [{ ...sampleFile, name }],
-      note: "CAD format test",
-    });
-    assert(!s.error);
-    assert.equal(m.currentRevision(order(s, "WO-1046")).files[0].name, name);
-  }
-});
-test("saved drawing drafts survive workspace reopening without bypassing MD review", () => {
-  let s = m.reducer(m.initialState(), {
-    type: "saveDrawingDraft",
-    actorId: "designer",
-    id: "WO-1046",
-    files: [sampleFile],
-    note: "Draft drawing",
-  });
-  assert(!s.error);
-  assert.equal(order(s, "WO-1046").stage, "Designer");
-  assert.equal(order(s, "WO-1046").revisions.length, 0);
-  assert.equal(order(s, "WO-1046").drawingDraft.files[0].name, "drawing.pdf");
-  s = submit(s);
-  assert.equal(order(s, "WO-1046").drawingDraft, undefined);
-  assert.equal(order(s, "WO-1046").stage, "MD");
-});
-test("forwarding preserves optional remarks and selected recipient", () => {
+test("role changes do not allow an employee to forward under a previous task role", () => {
   const s = m.reducer(m.initialState(), {
-    type: "forward",
-    actorId: "operator-a",
-    id: "WO-1048",
-    to: "Fabricator",
-    recipientId: "fabricator",
-    remarks: "Use approved drawing revision 1.",
+    type: "updateEmployee",
+    actorId: "md",
+    employeeId: "operator-a",
+    role: "Designer",
+    active: true,
   });
-  assert(!s.error);
   assert.equal(
-    order(s, "WO-1048").transfers[0].remarks,
-    "Use approved drawing revision 1.",
+    m.allowedDestinations(s, get(s, "WO-1048"), person(s, "operator-a")).length,
+    0,
   );
-  assert.equal(order(s, "WO-1048").transfers[0].recipientId, "fabricator");
+});
+test("permission controls cannot delegate MD-only approval or employee management to non-Admins", () => {
+  const s = m.initialState();
+  for (const capability of ["approve", "access"]) {
+    const changed = m.reducer(s, {
+      type: "userGrant",
+      actorId: "md",
+      employeeId: "operator-a",
+      capability,
+      enabled: true,
+    });
+    assert(changed.error);
+    assert(!m.can(changed, person(changed, "operator-a"), capability));
+  }
 });

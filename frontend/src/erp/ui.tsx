@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react";
 import type { ReactNode } from "react";
-import type { Stage } from "./model";
+import type { Stage, WorkOrder } from "./model";
+import { completed, currentRevision, roleLabel } from "./model";
 const paths: Record<string, string> = {
   grid: "M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z",
   orders: "M8 3h8v4H8z M6 5H4v16h16V5h-2 M8 12h8 M8 16h5",
@@ -46,7 +47,7 @@ export function Badge({ stage }: { stage: Stage }) {
   return (
     <span className={`erp-badge stage-${stage.toLowerCase()}`}>
       <i />
-      {stage === "MD" ? "MD review" : stage}
+      {stage === "MD" ? "MD review" : roleLabel(stage)}
     </span>
   );
 }
@@ -104,5 +105,66 @@ export function Modal({
       </header>
       {children}
     </dialog>
+  );
+}
+export function ConfirmDialog({
+  title,
+  description,
+  onConfirm,
+  onClose,
+}: {
+  title: string;
+  description: string;
+  onConfirm: () => void;
+  onClose: () => void;
+}) {
+  const submitted = useRef(false);
+  return (
+    <Modal title={title} kicker="Please confirm" onClose={onClose}>
+      <p className="erp-muted">{description}</p>
+      <div className="erp-form-actions">
+        <button className="erp-btn secondary" onClick={onClose}>
+          Go back
+        </button>
+        <button
+          className="erp-btn primary"
+          onClick={() => {
+            if (submitted.current) return;
+            submitted.current = true;
+            onConfirm();
+          }}
+        >
+          Confirm
+        </button>
+      </div>
+    </Modal>
+  );
+}
+
+export function WorkflowProgress({ order }: { order: WorkOrder }) {
+  const steps = [
+    {
+      label: "Drawing approved",
+      done: currentRevision(order)?.decision === "Approved",
+    },
+    {
+      label: "Production started",
+      done: order.assignments.some((a) =>
+        ["Operator", "Fabricator", "QC"].includes(a.stage),
+      ),
+    },
+    { label: "Received by Accounts", done: order.billingReady },
+    { label: "Invoice completed", done: completed(order) },
+  ];
+  return (
+    <div className="erp-work-progress" aria-label="Work Order progress">
+      {steps.map((step, i) => (
+        <div key={step.label} className={step.done ? "done" : ""}>
+          <span>{step.done ? <Icon name="check" size={17} /> : i + 1}</span>
+          <strong>{step.label}</strong>
+          <small>{step.done ? "Done" : "Not yet"}</small>
+        </div>
+      ))}
+    </div>
   );
 }

@@ -1,8 +1,8 @@
 # CRIS ERP - frontend presentation
 
-Seven-role frontend authorized 31 October 2026; expands the original four-role presentation. All example employees, projects and Work Orders are fictional. Records and selected files live only in browser memory; refresh/reset restores samples. No real login, backend RBAC, file upload service, persistent data, database or deployment. No camera/microphone access. See [frontend LLD](LLD-FRONTEND-WORKFLOW.md) for contracts, reference-source conflicts and outstanding business decisions.
+Updated 2 November 2026 to the user's premium, simple frontend brief. This extends the existing application. All employees/records are fictional; changes and selected files live only in memory and reset on refresh. The account switcher and feature controls are not authentication or secure backend RBAC. No backend, API, database, migration or deployment changes. No camera/microphone access.
 
-## Open and run
+## Run and switch accounts
 
 Open `cris erp new 1.code-workspace` in VS Code. From repository root:
 
@@ -12,33 +12,38 @@ npm ci
 npm run dev
 ```
 
-Open **http://127.0.0.1:5173/**. No backend or database is required. Use **Explore employee workspace** to switch employees. The legacy four-role presentation remains at `?legacy=1`, with its original quantity workflow and optional Foundation check. It does not define the new workflow's completion rules.
+Open the Local URL printed by Vite (default `http://127.0.0.1:5173/`). Use `npm run dev -- --port 5175` if the default port is occupied. No backend or database is required.
+
+Use **Demo account - switch employee** at the top of each page. Monish is **MD 1 / Admin** and Meera is **MD 2 / Admin**; both share the same role and defaults. Other sample accounts cover Accountant, Designer, Supervisor, two individual Machine Operators, Fabricator/Fitter and Quality Control. There is no client role/portal. Shop-floor dashboards put assigned task cards first; Open task shows approved drawings, shared labour records, Forward and Report Issue in one workspace.
+
+The original four-role presentation is preserved at `?legacy=1`, including its original quantity demonstration and optional Foundation check. It does not define the new workflow's completion rules.
 
 ## Full walkthrough
 
-1. **Accounts / Priya:** choose Create Work Order. The next number is a suggestion; replace it with a manual number if needed. Duplicate numbers show an error without closing the form. Select or add a project; enter PO, DC, both or leave references unspecified pending the final business rule; set start/due dates and Regular/Urgent priority. The demo routes new work to Nisha (Designer).
-2. **Designer / Nisha:** open the Work Order, then Drawings. Select or drop PDF, PNG, JPG/JPEG, DWG, DXF, STEP, STP or STF files, or focus the upload surface and paste a clipboard image. Save revisions stages a draft only in this browser session; close/reopen to see it. Remove unsubmitted attachments as needed. Forward drawing & Work Order to MD submits the next revision. Sample records have metadata only; their labels do not pretend actual files exist. Selected files have real session-only download links/image previews.
-3. **MD / Monish:** open Drawings and review the submitted revision. Request changes requires a short note. Designer revises/resubmits, preserving the earlier file and decision. Approve releases to Supervisor, not directly to an Operator.
-4. **Supervisor / Suresh:** open approved work and assign Arjun or Kiran individually. Labour hours can also be recorded against a named person/date/Work Order. External labour names are not ERP user accounts.
-5. **Assigned Operator:** only that Operator receives the new assignment. On Labour hours, enter a labour person's name, work date and positive hours. Forward through the Work Order panel or use the visible Forward Work Order button: select the order, allowed role, receiving employee and optional remarks. Operator forwards only to Fabricator.
-6. **Fabricator / Ravi:** forward to QC / Divya or directly to Accounts / Priya. The forwarding modal allows only those confirmed destinations. Both retain individual responsibility, timestamp and remarks.
-7. **QC / Divya:** receive from Fabricator and forward to Accounts. No inspection measurements, pass/fail, rework/scrap or additional approval stage is implied.
-8. **Accounts / Priya:** work received from Fabricator/QC appears at the Accounts stage. Set Billing/DC handling independently, record whether billed and set DC invoice Not recorded/Pending/Completed. A DC reference does not auto-complete an invoice. No invoice generation or automatic Work Order completion is added.
-9. **MD:** view the team's activity, assignment/forwarding history and labour register. Team & access changes mock role capabilities; those are not a security boundary. Work orders supports search/stage/priority filters and real CSV/XLSX downloads of the currently filtered visible records. CSV neutralizes formula cells; XLSX stores text as inline strings.
+1. **Accountant / Priya:** Create Work Order. Keep or override the suggested number; Use next suggestion regenerates it. Enter PO or DC (at least one required; both allowed). Select/add project, choose/customize Fabrication/Profile Cutting/Laser Cutting, enter positive quantity and a unit (pieces/kg/custom), dates and Regular/Urgent priority. Inline errors keep values; the final confirmation can be cancelled without losing the form.
+2. The new order stays with the Accountant. **Forward** opens Work Order, role, specific employee and optional note. Choose Designer or either MD; it never goes automatically to both. Their inbox updates immediately.
+3. **Designer:** Open task, select/drop PDF, PNG, JPG/JPEG, DWG, DXF, STEP, STP or STF; or paste an image into the upload surface. Save revisions stages a session-only draft; close/reopen to see it. The browser previews real selected PDFs/images; unsupported CAD has a download link and explanation. Seed records contain metadata only and do not pretend source files exist. Select the MD reviewer and forward the drawing for approval.
+4. **MD 1 or MD 2:** Review the current revision. Request changes needs a short note and confirmation. Designer revises/resubmits; earlier files/notes remain. Approve, confirm, then use Forward to select the Supervisor. Production destinations remain unavailable before drawing approval. MD may also prepare/upload/paste a drawing directly when work is assigned to MD, submit it for review and approve; no extra approval stage or CAD editor is implied.
+5. **Supervisor:** Open approved work. Record a named labour person, work date and hours if needed; assign an individual Operator and confirm. External labour names do not become ERP accounts.
+6. **Assigned Machine Operator:** Open task to see the approved drawing and the same Supervisor-entered labour records. Do not enter them again. Exact person/date/hour duplicates are rejected with a clear explanation; distinct entries remain possible. Record new daily work if needed. Forward to Fabricator/Fitter **or directly to Accountant**. Arjun and Kiran have separate queues.
+7. **Fabricator:** Forward to Quality Control or directly to Accountant. **Quality Control:** forward to Accountant. No invented inspections, mandatory rework, scrap or extra approval stage.
+8. **Any permitted employee:** Report Issue records the Work Order, description, reporting employee and time. The issue appears in that order's history and the MD's Reported issues screen. No escalation/resolution policy is invented.
+9. **Accountant / Billing / DC:** Production-received work appears in Awaiting invoice. Update handling/billing details if needed. Each relevant order has **Invoice Completed**. Checking it opens a confirmation; confirming moves it to Completed Work Orders. A DC does not imply invoice completion. Marking billed alone does not complete the Work Order. This records status, not real invoice generation or physical dispatch.
+10. **MD / Employees & permissions:** Add a fictional employee, assign/change their role, activate/deactivate and confirm changes. New active accounts appear in the switcher and eligible recipient lists. Under Individual employee permissions, choose one employee and allow/restrict features such as CSV/Excel exports or viewing all Work Orders; changes apply immediately. Advanced role defaults are collapsed until needed. MD-only approval/account management cannot be delegated to a non-MD through those controls. No profit/net-profit values or computations are exposed; existing finance access requirements remain unchanged.
+11. **MD / tracking:** Work Orders show stage/status, assignees, dates and priority; details show workflow milestones, issue/history and time spent at prior stages. Separate active task assignments are listed separately when present. Milestones are workflow evidence, not an invented quantity-progress formula. CSV/XLSX export uses the currently filtered visible rows and includes project type, quantity/unit, status, assignments and invoice state. CSV formula text is neutralized; XLSX stores text as strings.
 
-Arjun and Kiran demonstrate separate Operator queues. The default Designer/Supervisor routing and single current owner are presentation choices, not approved production assignment policies. Duplicate Supervisor/Operator hour handling, real file limits/counts, MD/Admin mapping and production access policies still require review. No profit/net-profit values are present.
+Reset demo -> Restore demo data restores nine fictional employees and eight sample Work Orders. Refresh also resets changes. No production, customer or personal files are required for the walkthrough.
 
-Reset demo -> Restore demo data clears only this browser session; Keep my changes cancels. Reload also restores the eight fictional initial orders.
+## Important source files
 
-## Important files and checks
+- `src/ErpEntry.tsx`: selects the current or preserved legacy presentation.
+- `src/erp/App.tsx`: existing shell, account switcher, task-first dashboards, shared confirmations, filters and activity.
+- `src/erp/model.ts`: mock state/reducer, permission/ownership checks, routing, shared hours, issue/employee records, invoice completion and repeat-request protection.
+- `src/erp/OrderWorkspace.tsx`: grouped creation form, drawing previews/revisions, shared hours, assignments and history.
+- `src/erp/ForwardOrder.tsx`: permitted routes and individual recipients from shared model rules.
+- `src/erp/BillingBoard.tsx`, `Employees.tsx`, `Issues.tsx`: narrowly scoped screens using the existing dialogs, icons and reducer.
+- `src/erp/ui.tsx`, `erp.css`: reusable dialogs/confirmation/progress, larger touch targets and responsive navy/soft-blue styling.
+- `src/erp/export.ts`: valid CSV/XLSX downloads without a new runtime dependency.
+- `tests/workflow.test.mjs`: workflow, permission, invoice, duplicate, assignment and export regression checks.
 
-- `src/ErpEntry.tsx`: selects new default or preserved legacy demo.
-- `src/erp/App.tsx`: application shell, employee views, role dashboards, filters, activity and mock access matrix.
-- `src/erp/model.ts`: typed in-memory data, numbering, assignment/approval/forwarding/hour/billing invariants and selectors.
-- `src/erp/OrderWorkspace.tsx`: editable Work Order form, draft/revision files, MD review, assignment, hours, Accounts and history.
-- `src/erp/ForwardOrder.tsx`: explicit permitted-route forwarding with individual recipient and remarks.
-- `src/erp/export.ts`: CSV and valid ZIP/OOXML XLSX generation without new runtime dependencies.
-- `src/erp/ui.tsx` / `erp.css`: accessible dialogs/icons and scoped responsive navy/soft-blue styling.
-- `tests/workflow.test.mjs`: pure-model, manual numbering, reference-format, draft/history and export checks.
-
-Run `npm test`, `npm run lint`, `npm run typecheck`, `npm run build` from `frontend/`. Browser verification results and Git evidence belong in [CHANGE_AUDIT.md](CHANGE_AUDIT.md).
+Run `npm test`, `npm run lint`, `npm run typecheck`, `npm run build` from `frontend/`. Actual verification and Git evidence belong in [CHANGE_AUDIT.md](CHANGE_AUDIT.md). Scope/contracts are in [LLD-FRONTEND-WORKFLOW.md](LLD-FRONTEND-WORKFLOW.md).

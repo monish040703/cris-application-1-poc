@@ -5,11 +5,18 @@ import {
   currentRevision,
   dateLabel,
   drawingStatus,
-  employee,
-  employees,
+  employee as lookupEmployee,
   fileFormats,
   fileFormatLabels,
   isAssigned,
+  activeAssignments,
+  allowedDestinations,
+  completed,
+  durationLabel,
+  roleLabel,
+  stageMinutes,
+  stageFor,
+  workStatus,
   shortTime,
   suggestWorkOrderNumber,
   totalHours,
@@ -20,19 +27,33 @@ import type {
   Attachment,
   Billing,
   Employee,
-  Stage,
   State,
   WorkOrder,
 } from "./model";
-import { Badge, Empty, Icon, Modal } from "./ui";
+import {
+  Badge,
+  Empty,
+  Icon,
+  Modal,
+  ConfirmDialog,
+  WorkflowProgress,
+} from "./ui";
 function FilePreview({ file }: { file: Attachment }) {
+  const [previewState, setPreviewState] = useState<
+    "loading" | "ready" | "failed"
+  >("loading");
   const anchor = useRef<HTMLAnchorElement>(null);
   const image = useRef<HTMLImageElement>(null);
+  const pdf = useRef<HTMLIFrameElement>(null);
+  const isImage =
+    file.type.startsWith("image/") || /\.(png|jpe?g)$/i.test(file.name);
+  const isPdf = file.type === "application/pdf" || /\.pdf$/i.test(file.name);
   useEffect(() => {
     if (!file.file) return;
     const url = URL.createObjectURL(file.file);
     if (anchor.current) anchor.current.href = url;
     if (image.current) image.current.src = url;
+    if (pdf.current) pdf.current.src = url;
     return () => URL.revokeObjectURL(url);
   }, [file.file]);
   return (
@@ -51,8 +72,40 @@ function FilePreview({ file }: { file: Attachment }) {
           </a>
         )}
       </div>
-      {file.file && file.type.startsWith("image/") && (
-        <img ref={image} alt={`Preview of ${file.name}`} />
+      {file.file && (isImage || isPdf) && previewState === "loading" && (
+        <p className="erp-field-note" role="status">
+          Loading drawing preview...
+        </p>
+      )}
+      {file.file && (isImage || isPdf) && previewState === "failed" && (
+        <p className="erp-field-note">
+          The preview could not load. Download the original file above to view
+          it.
+        </p>
+      )}
+      {file.file && isImage && (
+        <img
+          ref={image}
+          alt={`Preview of ${file.name}`}
+          onLoad={() => setPreviewState("ready")}
+          onError={() => setPreviewState("failed")}
+          style={previewState === "failed" ? { display: "none" } : undefined}
+        />
+      )}
+      {file.file && isPdf && (
+        <iframe
+          className="erp-pdf-preview"
+          ref={pdf}
+          title={`PDF preview: ${file.name}`}
+          onLoad={() => setPreviewState("ready")}
+          onError={() => setPreviewState("failed")}
+        />
+      )}
+      {file.file && !isImage && !isPdf && (
+        <p className="erp-field-note">
+          This CAD format has no browser preview. Download the original file
+          above to open it in your CAD software.
+        </p>
       )}
     </div>
   );
@@ -68,105 +121,143 @@ export function CreateOrder({
   dispatch: Dispatch<Action>;
   onClose: () => void;
 }) {
-  const [adding, setAdding] = useState(false);
-  const [project, setProject] = useState(state.projects[0]);
+  const [adding, setAdding] = useState(false),
+    [project, setProject] = useState(state.projects[0]);
   const [number, setNumber] = useState(() =>
     suggestWorkOrderNumber(state.orders),
   );
-  const [formError, setFormError] = useState("");
+  const [customType, setCustomType] = useState(false),
+    [customUnit, setCustomUnit] = useState(false);
+  const [errors, setErrors] = useState<Record<string, string>>({});
+  const [pending, setPending] = useState<Action | null>(null);
+  const fieldError = (key: string) =>
+    errors[key] ? (
+      <span id={`error-${key}`} className="erp-form-error" role="alert">
+        {errors[key]}
+      </span>
+    ) : null;
   function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    const f = new FormData(e.currentTarget);
-    if (!number.trim()) {
-      setFormError("Enter a Work Order number.");
-      return;
-    }
-    if (
+    const f = new FormData(e.currentTarget),
+      next: Record<string, string> = {};
+    const po = String(f.get("po") ?? "").trim(),
+      dc = String(f.get("dc") ?? "").trim(),
+      start = String(f.get("start")),
+      due = String(f.get("due")),
+      quantity = Number(f.get("quantity")),
+      projectType = String(f.get("projectType") ?? "").trim(),
+      unit = String(f.get("unit") ?? "").trim();
+    if (!number.trim()) next.number = "Enter a Work Order number.";
+    else if (
       state.orders.some(
         (o) => o.id.toLowerCase() === number.trim().toLowerCase(),
       )
-    ) {
-      setFormError(
-        "This Work Order number already exists. Please enter a different number.",
-      );
-      return;
-    }
-    if (String(f.get("due")) < String(f.get("start"))) {
-      setFormError("Due date must not precede start date.");
-      return;
-    }
-    dispatch({
+    )
+      next.number =
+        "This number is already used. Enter another or use the next suggestion.";
+    if (!po && !dc)
+      next.references = "Enter a PO number or DC number. You can enter both.";
+    if (!project.trim()) next.project = "Choose or enter a project.";
+    if (!projectType) next.projectType = "Choose or enter a project type.";
+    if (!Number.isFinite(quantity) || quantity <= 0)
+      next.quantity = "Enter a quantity greater than zero.";
+    if (!unit) next.unit = "Choose or enter a unit.";
+    if (!start || !due || due < start)
+      next.due = "Due date must be on or after the start date.";
+    setErrors(next);
+    if (Object.keys(next).length) return;
+    setPending({
       type: "create",
       actorId: actor.id,
+      requestId: crypto.randomUUID(),
       order: {
         workOrderNumber: number,
         project,
-        po: String(f.get("po") ?? ""),
-        dc: String(f.get("dc") ?? ""),
-        start: String(f.get("start")),
-        due: String(f.get("due")),
+        po,
+        dc,
+        start,
+        due,
+        quantity,
+        projectType,
+        unit,
         priority: f.get("priority") === "Urgent" ? "Urgent" : "Regular",
       },
     });
-    onClose();
   }
   return (
     <Modal
       title="Create Work Order"
-      kicker="Accounts · new work"
+      kicker="Accountant · start new work"
       onClose={onClose}
     >
       <p className="erp-muted">
-        Create the work, then follow its drawing and production handoffs.
+        Enter the order details. You will choose the receiving MD or Designer
+        after saving.
       </p>
-      <form className="erp-form" onSubmit={submit}>
+      <form className="erp-form" onSubmit={submit} noValidate>
+        <h3 className="full erp-form-section">1. Order references</h3>
         <label className="full">
           Work Order number
           <div className="erp-inline">
             <input
               aria-label="Work Order number"
+              aria-invalid={!!errors.number}
+              aria-describedby={errors.number ? "error-number" : undefined}
               required
               maxLength={80}
               value={number}
-              onChange={(e) => {
-                setNumber(e.target.value);
-                setFormError("");
-              }}
+              onChange={(e) => setNumber(e.target.value)}
             />
             <button
               type="button"
               className="erp-btn secondary"
-              onClick={() => {
-                setNumber(suggestWorkOrderNumber(state.orders));
-                setFormError("");
-              }}
+              onClick={() => setNumber(suggestWorkOrderNumber(state.orders))}
             >
               Use next suggestion
             </button>
           </div>
-          <small>
-            Suggested next number. Edit it to use your own manual numbering.
-          </small>
+          <small>You can change the suggested number.</small>
+          {fieldError("number")}
         </label>
-        {formError && (
-          <p className="erp-form-error full" role="alert">
-            {formError}
-          </p>
-        )}
+        <label>
+          PO number
+          <input
+            aria-label="PO number"
+            name="po"
+            maxLength={80}
+            placeholder="Purchase Order reference"
+            aria-invalid={!!errors.references}
+          />
+        </label>
+        <label>
+          DC number
+          <input
+            aria-label="DC number"
+            name="dc"
+            maxLength={80}
+            placeholder="Delivery Challan reference"
+            aria-invalid={!!errors.references}
+          />
+        </label>
+        <div className="full erp-field-note">
+          At least one reference is required. Both are allowed.
+          {fieldError("references")}
+        </div>
+        <h3 className="full erp-form-section">2. Project and quantity</h3>
         <label className="full">
           Project name
           <div className="erp-inline">
             {adding ? (
               <input
-                autoFocus
-                required
+                aria-label="New project name"
                 value={project}
                 onChange={(e) => setProject(e.target.value)}
-                placeholder="Enter a new project name"
                 maxLength={120}
+                placeholder="Enter a new project name"
               />
             ) : (
               <select
+                aria-label="Project name"
                 value={project}
                 onChange={(e) => setProject(e.target.value)}
               >
@@ -183,78 +274,158 @@ export function CreateOrder({
                 setProject(adding ? state.projects[0] : "");
               }}
             >
-              {adding ? "Select existing" : "+ Add project"}
+              {adding ? "Select existing" : "+ Add New Project"}
             </button>
           </div>
+          {fieldError("project")}
+        </label>
+        <label className="full">
+          Project type
+          <div className="erp-inline">
+            {customType ? (
+              <input
+                aria-label="Custom project type"
+                name="projectType"
+                maxLength={80}
+                placeholder="Enter project type"
+              />
+            ) : (
+              <select name="projectType" aria-label="Project type">
+                {state.projectTypes.map((t) => (
+                  <option key={t}>{t}</option>
+                ))}
+              </select>
+            )}
+            <button
+              type="button"
+              className="erp-btn secondary"
+              onClick={() => setCustomType(!customType)}
+            >
+              {customType ? "Select existing" : "+ Custom type"}
+            </button>
+          </div>
+          {fieldError("projectType")}
         </label>
         <label>
-          PO number <small>Optional</small>
-          <input name="po" placeholder="e.g. PO-2026-0142" maxLength={80} />
+          Required quantity
+          <input
+            aria-label="Required quantity"
+            name="quantity"
+            type="number"
+            step="any"
+            min="0.01"
+            defaultValue="1"
+            aria-invalid={!!errors.quantity}
+          />
+          {fieldError("quantity")}
         </label>
         <label>
-          DC number <small>Optional</small>
-          <input name="dc" placeholder="e.g. DC-2026-0081" maxLength={80} />
+          Measurement unit
+          {customUnit ? (
+            <input
+              name="unit"
+              aria-label="Custom measurement unit"
+              placeholder="Enter unit"
+              maxLength={30}
+            />
+          ) : (
+            <select name="unit" aria-label="Measurement unit">
+              {state.units.map((u) => (
+                <option key={u}>{u}</option>
+              ))}
+            </select>
+          )}
+          <button
+            type="button"
+            className="erp-text-btn"
+            onClick={() => setCustomUnit(!customUnit)}
+          >
+            {customUnit ? "Choose an existing unit" : "+ Add custom unit"}
+          </button>
+          {fieldError("unit")}
         </label>
+        <h3 className="full erp-form-section">3. Schedule</h3>
         <label>
           Start date
-          <input type="date" name="start" required defaultValue="2026-10-31" />
+          <input
+            aria-label="Start date"
+            type="date"
+            name="start"
+            defaultValue="2026-11-02"
+            required
+          />
         </label>
         <label>
           Due date
-          <input type="date" name="due" required defaultValue="2026-11-07" />
+          <input
+            aria-label="Due date"
+            type="date"
+            name="due"
+            defaultValue="2026-11-09"
+            aria-invalid={!!errors.due}
+          />
+          {fieldError("due")}
         </label>
         <label className="full">
           Priority
-          <select name="priority">
+          <select name="priority" aria-label="Priority">
             <option>Regular</option>
             <option>Urgent</option>
           </select>
         </label>
-        <p className="erp-field-note full">
-          Demo routing sends new work to Nisha, the sample Designer. Final
-          assignment rules remain for review. PO and DC can be supplied
-          independently.
-        </p>
         <div className="erp-form-actions full">
           <button type="button" className="erp-btn secondary" onClick={onClose}>
             Cancel
           </button>
           <button className="erp-btn primary">
-            <Icon name="plus" size={16} />
+            <Icon name="plus" size={18} />
             Create Work Order
           </button>
         </div>
       </form>
+      {pending && (
+        <ConfirmDialog
+          title="Create this Work Order?"
+          description={`${number} · ${project}. It will stay in your inbox until you choose Forward and a receiving employee.`}
+          onClose={() => setPending(null)}
+          onConfirm={() => {
+            dispatch(pending);
+            onClose();
+          }}
+        />
+      )}
     </Modal>
   );
 }
+
 export function OrderWorkspace({
   order,
   state,
   actor,
   dispatch,
   onClose,
+  onForward,
+  onIssue,
+  initialTab = "Overview",
 }: {
   order: WorkOrder;
+  onForward: () => void;
+  onIssue: () => void;
+  initialTab?: string;
   state: State;
   actor: Employee;
   dispatch: Dispatch<Action>;
   onClose: () => void;
 }) {
-  const [tab, setTab] = useState("Overview");
+  const [tab, setTab] = useState(initialTab);
+  const employees = state.employees.filter((e) => e.active !== false);
+  const employee = (id: string) => lookupEmployee(id, state.employees);
   const [files, setFiles] = useState<Attachment[]>(
     order.drawingDraft?.files ?? [],
   );
   const [fileError, setFileError] = useState("");
   const [note, setNote] = useState(order.drawingDraft?.note ?? "");
   const [recipient, setRecipient] = useState("operator-a");
-  const [destination, setDestination] = useState<Stage>(
-    order.stage === "Operator"
-      ? "Fabricator"
-      : order.stage === "Fabricator"
-        ? "QC"
-        : "Accounts",
-  );
   const [billing, setBilling] = useState<Billing>(order.billing);
   const rev = currentRevision(order);
   const owns = isAssigned(order, actor);
@@ -295,24 +466,26 @@ export function OrderWorkspace({
     form.reset();
   }
   const drawAction =
-    can(state, actor, "drawings") && owns && order.stage === "Designer";
+    can(state, actor, "drawings") &&
+    ((owns && actor.role === "Designer") || actor.role === "MD") &&
+    ["Accounts", "MD", "Designer"].includes(stageFor(order, actor)) &&
+    !order.billingReady &&
+    (!rev || rev.decision === "Changes requested");
   const canReview =
+    actor.role === "MD" &&
     can(state, actor, "approve") &&
     order.stage === "MD" &&
     rev &&
     !rev.decision;
   const canAssign =
     can(state, actor, "assign") &&
-    order.stage === "Supervisor" &&
+    ((stageFor(order, actor) === "Supervisor" && owns) ||
+      (actor.role === "MD" && order.stage === "Supervisor")) &&
     rev?.decision === "Approved";
-  const canForward =
-    can(state, actor, "forward") &&
-    owns &&
-    ["Operator", "Fabricator", "QC"].includes(order.stage);
+  const canForward = allowedDestinations(state, order, actor).length > 0;
   const canHours =
     can(state, actor, "hours") &&
-    ["Supervisor", "Operator"].includes(actor.role);
-  const targets = employees.filter((e) => e.role === destination);
+    ["MD", "Supervisor", "Operator"].includes(actor.role);
   return (
     <Modal
       title={order.id}
@@ -332,6 +505,32 @@ export function OrderWorkspace({
         </div>
         <Badge stage={order.stage} />
       </div>
+      <div className="erp-workspace-actions">
+        <div>
+          <span
+            className={`erp-order-status ${completed(order) ? "done" : ""}`}
+          >
+            {workStatus(order)}
+          </span>
+          <p className="erp-muted">
+            {order.quantity} {order.unit} · {order.projectType}
+          </p>
+        </div>
+        <div>
+          {canForward && (
+            <button className="erp-btn primary" onClick={onForward}>
+              <Icon name="arrow" size={18} />
+              Forward
+            </button>
+          )}
+          {can(state, actor, "reportIssue") && (
+            <button className="erp-btn secondary" onClick={onIssue}>
+              <Icon name="file" size={18} />
+              Report Issue
+            </button>
+          )}
+        </div>
+      </div>
       <div className="erp-detail-metrics">
         <div>
           <small>PO NUMBER</small>
@@ -346,8 +545,12 @@ export function OrderWorkspace({
           <strong>{dateLabel(order.due)}</strong>
         </div>
         <div>
-          <small>RESPONSIBLE EMPLOYEE</small>
-          <strong>{employee(order.ownerId).name}</strong>
+          <small>ACTIVE TASK ASSIGNEES</small>
+          <strong>
+            {activeAssignments(order)
+              .map((a) => employee(a.employeeId).name)
+              .join(", ")}
+          </strong>
         </div>
       </div>
       <div className="erp-tabs" role="tablist" aria-label="Work Order sections">
@@ -374,6 +577,36 @@ export function OrderWorkspace({
       )}
       {tab === "Overview" && (
         <>
+          <WorkflowProgress order={order} />
+          {rev?.decision === "Approved" && (
+            <section className="erp-approved-drawing">
+              <div className="erp-section-heading">
+                <div>
+                  <h3>Approved drawing · Revision {rev.number}</h3>
+                  <p>Use this drawing for the assigned work.</p>
+                </div>
+                <span className="erp-mini-badge success">MD approved</span>
+              </div>
+              {rev.files.map((f) => (
+                <FilePreview file={f} key={f.id} />
+              ))}
+            </section>
+          )}
+          {activeAssignments(order).length > 1 && (
+            <div className="erp-info-note">
+              <Icon name="users" />
+              <div>
+                <strong>Separate active tasks</strong>
+                {activeAssignments(order).map((a) => (
+                  <p key={a.id}>
+                    {employee(a.employeeId).name} · {roleLabel(a.stage)} ·{" "}
+                    {durationLabel(stageMinutes(a.at))}
+                  </p>
+                ))}
+              </div>
+            </div>
+          )}
+
           <section className="erp-current-stage">
             <span className="erp-stage-icon">
               <Icon name="flow" size={24} />
@@ -382,13 +615,17 @@ export function OrderWorkspace({
               <small>CURRENT HANDOFF</small>
               <h3>
                 {order.stage === "MD"
-                  ? "Drawing awaiting MD review"
+                  ? rev?.decision === "Approved"
+                    ? "Drawing approved — ready to forward"
+                    : "Drawing awaiting MD review"
                   : `${order.stage} workspace`}
               </h3>
               <p>
                 {order.stage === "Supervisor"
                   ? "Approved drawing ready. Assign an Operator to begin the next handoff."
-                  : `Current responsibility: ${employee(order.ownerId).name}.`}
+                  : `Active task: ${activeAssignments(order)
+                      .map((a) => employee(a.employeeId).name)
+                      .join(", ")}.`}
               </p>
             </div>
           </section>
@@ -469,76 +706,18 @@ export function OrderWorkspace({
           )}
           {canForward && (
             <section className="erp-action-panel">
-              <h4>Forward this work</h4>
+              <h4>Ready for the next handoff?</h4>
               <p>
-                {order.stage === "Fabricator"
-                  ? "Send through Quality Control or directly to Accounts."
-                  : "Choose the employee receiving the next handoff."}
+                Choose the receiving role and employee. Approved drawings and
+                history stay linked.
               </p>
-              <form
-                className="erp-form"
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  const f = new FormData(e.currentTarget);
-                  submit({
-                    type: "forward",
-                    actorId: actor.id,
-                    id: order.id,
-                    to: destination,
-                    recipientId: String(f.get("recipient")),
-                    remarks: String(f.get("remarks") ?? ""),
-                  });
-                }}
-              >
-                <label>
-                  Destination
-                  <select
-                    aria-label="Forward destination"
-                    value={destination}
-                    onChange={(e) => setDestination(e.target.value as Stage)}
-                  >
-                    {(order.stage === "Operator"
-                      ? ["Fabricator"]
-                      : order.stage === "Fabricator"
-                        ? ["QC", "Accounts"]
-                        : ["Accounts"]
-                    ).map((t) => (
-                      <option key={t}>{t}</option>
-                    ))}
-                  </select>
-                </label>
-                <label>
-                  Receiving employee
-                  <select
-                    key={destination}
-                    name="recipient"
-                    aria-label="Receiving employee"
-                  >
-                    {targets.map((e) => (
-                      <option value={e.id} key={e.id}>
-                        {e.name}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <label className="full">
-                  Handoff remarks <small>Optional</small>
-                  <textarea
-                    name="remarks"
-                    rows={2}
-                    placeholder="Add instructions for the receiving employee"
-                  />
-                </label>
-                <div className="full erp-form-actions">
-                  <button className="erp-btn primary">
-                    Forward to {destination}
-                    <Icon name="arrow" size={16} />
-                  </button>
-                </div>
-              </form>
+              <button className="erp-btn primary" onClick={onForward}>
+                <Icon name="arrow" size={18} />
+                Forward Work Order
+              </button>
             </section>
           )}
-          {order.stage === "Accounts" && (
+          {order.billingReady && (
             <section className="erp-action-panel">
               <h4>Billing / DC status</h4>
               <p>A DC reference does not mean an invoice has been completed.</p>
@@ -595,11 +774,10 @@ export function OrderWorkspace({
                     </select>
                   </label>
                   <label>
-                    DC invoice status
+                    Invoice status
                     <select
                       aria-label="DC invoice status"
-                      disabled={!billing.dc}
-                      value={billing.dc ? billing.invoice : "Not recorded"}
+                      value={billing.invoice}
                       onChange={(e) =>
                         setBilling({
                           ...billing,
@@ -611,6 +789,25 @@ export function OrderWorkspace({
                       <option>Pending</option>
                       <option>Completed</option>
                     </select>
+                  </label>
+                  <label className="full erp-invoice-checkbox">
+                    <input
+                      type="checkbox"
+                      aria-label="Invoice Completed"
+                      checked={billing.invoice === "Completed"}
+                      onChange={(e) =>
+                        setBilling({
+                          ...billing,
+                          invoice: e.target.checked ? "Completed" : "Pending",
+                        })
+                      }
+                    />
+                    <span>
+                      <strong>Invoice Completed</strong>
+                      <small>
+                        Checking this completes the Work Order when you save.
+                      </small>
+                    </span>
                   </label>
                   <div className="full erp-form-actions">
                     <button className="erp-btn primary">
@@ -635,7 +832,7 @@ export function OrderWorkspace({
               )}
             </section>
           )}
-          {!canAssign && !canForward && order.stage !== "Accounts" && (
+          {!canAssign && !canForward && !order.billingReady && (
             <div className="erp-info-note">
               <Icon name="shield" size={17} />
               <p>
@@ -711,6 +908,9 @@ export function OrderWorkspace({
                     id: order.id,
                     files,
                     note,
+                    recipientId: String(
+                      new FormData(e.currentTarget).get("reviewer") ?? "md",
+                    ),
                   });
                 }}
               >
@@ -784,6 +984,18 @@ export function OrderWorkspace({
                     placeholder="Add context for the MD review"
                     rows={3}
                   />
+                </label>
+                <label className="full">
+                  Send for approval to
+                  <select name="reviewer" aria-label="Drawing reviewer">
+                    {employees
+                      .filter((e) => e.role === "MD")
+                      .map((e) => (
+                        <option key={e.id} value={e.id}>
+                          {e.name} · {e.title}
+                        </option>
+                      ))}
+                  </select>
                 </label>
                 <div className="full erp-form-actions">
                   <button
@@ -864,7 +1076,9 @@ export function OrderWorkspace({
           )}
         </>
       )}
-      {tab === "Labour hours" && (
+      {(tab === "Labour hours" ||
+        (tab === "Overview" &&
+          ["Supervisor", "Operator"].includes(actor.role))) && (
         <>
           <div className="erp-section-heading">
             <div>
@@ -899,7 +1113,7 @@ export function OrderWorkspace({
                 <input
                   type="date"
                   name="date"
-                  defaultValue="2026-10-31"
+                  defaultValue="2026-11-02"
                   required
                 />
               </label>
@@ -989,6 +1203,18 @@ export function OrderWorkspace({
               </div>
             ))}
           </div>
+          <h4 className="erp-subheading">Reported issues</h4>
+          {order.issues.length ? (
+            order.issues.map((issue) => (
+              <article className="erp-issue-card" key={issue.id}>
+                <strong>{employee(issue.actorId).name}</strong>
+                <p>{issue.description}</p>
+                <small>{shortTime(issue.at)}</small>
+              </article>
+            ))
+          ) : (
+            <p className="erp-muted">No issues reported for this Work Order.</p>
+          )}
           <h4 className="erp-subheading">Stage transfers</h4>
           {order.transfers.length ? (
             <div className="erp-timeline">
@@ -997,7 +1223,7 @@ export function OrderWorkspace({
                   <span className="erp-timeline-dot" />
                   <div>
                     <strong>
-                      {t.from} → {t.to}
+                      {roleLabel(t.from)} → {roleLabel(t.to)}
                     </strong>
                     <p>
                       {employee(t.actorId).name} forwarded to{" "}
@@ -1006,7 +1232,10 @@ export function OrderWorkspace({
                     {t.remarks && (
                       <p className="erp-transfer-remarks">{t.remarks}</p>
                     )}
-                    <small>{shortTime(t.at)}</small>
+                    <small>
+                      {shortTime(t.at)} · Previous stage:{" "}
+                      {durationLabel(t.elapsedMinutes ?? 0)}
+                    </small>
                   </div>
                 </div>
               ))}

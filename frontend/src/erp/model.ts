@@ -29,6 +29,7 @@ export const capabilities = [
   "approve",
   "export",
   "access",
+  "reportIssue",
 ] as const;
 export type Capability = (typeof capabilities)[number];
 export interface Employee {
@@ -36,6 +37,8 @@ export interface Employee {
   name: string;
   role: Role;
   initials: string;
+  active?: boolean;
+  title?: string;
 }
 export const employees: Employee[] = [
   { id: "md", name: "Monish Kumar", role: "MD", initials: "MK" },
@@ -57,6 +60,22 @@ export const employees: Employee[] = [
   },
   { id: "qc", name: "Divya Nair", role: "QC", initials: "DN" },
 ];
+export const roleLabel = (role: Role) =>
+  ({
+    MD: "MD / Admin",
+    Accounts: "Accountant",
+    Designer: "Designer",
+    Supervisor: "Supervisor",
+    Operator: "Machine Operator",
+    Fabricator: "Fabricator / Fitter",
+    QC: "Quality Control",
+  })[role];
+export interface Issue {
+  id: string;
+  description: string;
+  actorId: string;
+  at: string;
+}
 export interface Attachment {
   id: string;
   name: string;
@@ -92,6 +111,7 @@ export interface Transfer {
   at: string;
   recipientId: string;
   remarks?: string;
+  elapsedMinutes?: number;
 }
 export interface Hours {
   id: string;
@@ -120,6 +140,11 @@ export interface WorkOrder {
   stage: Stage;
   ownerId: string;
   createdBy: string;
+  projectType: string;
+  quantity: number;
+  unit: string;
+  billingReady: boolean;
+  issues: Issue[];
   revisions: Revision[];
   assignments: Assignment[];
   transfers: Transfer[];
@@ -141,6 +166,11 @@ export interface Event {
   at: string;
 }
 export interface State {
+  employees: Employee[];
+  userGrants: Record<string, Partial<Record<Capability, boolean>>>;
+  handledRequests: string[];
+  projectTypes: string[];
+  units: string[];
   orders: WorkOrder[];
   projects: string[];
   grants: Record<Role, Capability[]>;
@@ -148,7 +178,7 @@ export interface State {
   notice: string;
   error: boolean;
 }
-export type Action =
+type Mutation =
   | { type: "reset" }
   | { type: "clear" }
   | {
@@ -156,11 +186,20 @@ export type Action =
       actorId: string;
       order: Pick<
         WorkOrder,
-        "project" | "po" | "dc" | "start" | "due" | "priority"
+        | "project"
+        | "po"
+        | "dc"
+        | "start"
+        | "due"
+        | "priority"
+        | "projectType"
+        | "quantity"
+        | "unit"
       > & { workOrderNumber?: string };
     }
   | {
       type: "drawing";
+      recipientId?: string;
       actorId: string;
       id: string;
       files: Attachment[];
@@ -206,20 +245,129 @@ export type Action =
       capability: Capability;
       enabled: boolean;
     };
-export const employee = (id: string) => employees.find((e) => e.id === id)!;
+export type Action = (
+  | Mutation
+  | { type: "issue"; actorId: string; id: string; description: string }
+  | { type: "createEmployee"; actorId: string; name: string; role: Role }
+  | {
+      type: "updateEmployee";
+      actorId: string;
+      employeeId: string;
+      role: Role;
+      active: boolean;
+    }
+  | {
+      type: "userGrant";
+      actorId: string;
+      employeeId: string;
+      capability: Capability;
+      enabled: boolean | null;
+    }
+) & { requestId?: string };
+export const employee = (
+  id: string,
+  people: Employee[] = employees,
+): Employee =>
+  people.find((e) => e.id === id) ?? {
+    id,
+    name: "Former demo employee",
+    role: "Operator",
+    initials: "--",
+    active: false,
+  };
 export const totalHours = (order: WorkOrder) =>
   order.hours.reduce((sum, entry) => sum + entry.hours, 0);
-export const can = (s: State, e: Employee, capability: Capability) =>
-  s.grants[e.role].includes(capability);
-export const isAssigned = (o: WorkOrder, e: Employee) => o.ownerId === e.id;
+export const can = (s: State, e: Employee, c: Capability) => {
+  if (
+    e.active === false ||
+    (e.role !== "MD" && ["access", "approve"].includes(c))
+  )
+    return false;
+  if (e.role === "MD" && c === "access") return true;
+  return s.userGrants[e.id]?.[c] ?? s.grants[e.role].includes(c);
+};
+export const activeAssignments = (o: WorkOrder) =>
+  o.assignments.filter((a) => !a.endedAt);
+export const isAssigned = (o: WorkOrder, e: Employee) =>
+  activeAssignments(o).some((a) => a.employeeId === e.id);
+export const stageFor = (o: WorkOrder, e: Employee): Stage =>
+  activeAssignments(o).find((a) => a.employeeId === e.id)?.stage ?? o.stage;
 export const visibleOrders = (s: State, e: Employee) =>
-  can(s, e, "allWork")
-    ? s.orders
-    : s.orders.filter(
-        (o) =>
-          o.ownerId === e.id ||
-          o.assignments.some((a) => a.employeeId === e.id),
-      );
+  e.active === false
+    ? []
+    : can(s, e, "allWork")
+      ? s.orders
+      : s.orders.filter(
+          (o) =>
+            o.createdBy === e.id ||
+            o.assignments.some((a) => a.employeeId === e.id),
+        );
+export const completed = (o: WorkOrder) =>
+  o.billingReady && o.billing.invoice === "Completed";
+export const workStatus = (o: WorkOrder) =>
+  completed(o)
+    ? "Completed"
+    : o.billingReady
+      ? "Invoice pending"
+      : currentRevision(o)?.decision === "Changes requested"
+        ? "Drawing changes requested"
+        : o.stage === "MD" &&
+            currentRevision(o) &&
+            !currentRevision(o)?.decision
+          ? "Drawing awaiting approval"
+          : o.stage === "Accounts"
+            ? "Choose the first recipient"
+            : currentRevision(o)?.decision === "Approved"
+              ? "Approved work in progress"
+              : "Drawing needed";
+export const stageMinutes = (at: string, now = Date.now()) =>
+  Math.max(0, Math.floor((now - new Date(at).getTime()) / 60000));
+export const durationLabel = (minutes: number) =>
+  minutes === 0
+    ? "Less than 1 min"
+    : minutes < 60
+      ? `${minutes} min`
+      : `${Math.floor(minutes / 60)} h ${minutes % 60} min`;
+export const allowedDestinations = (
+  s: State,
+  o: WorkOrder,
+  e: Employee,
+): Stage[] => {
+  if (
+    !can(s, e, "forward") ||
+    completed(o) ||
+    !(isAssigned(o, e) || e.role === "MD")
+  )
+    return [];
+  if (e.role !== "MD" && stageFor(o, e) !== e.role) return [];
+  const stage = stageFor(o, e),
+    approved = currentRevision(o)?.decision === "Approved";
+  const paths: Partial<Record<Stage, Stage[]>> = {
+    Accounts: o.billingReady ? [] : ["Designer", "MD"],
+    Designer: ["MD"],
+    MD: approved ? ["Supervisor"] : ["Designer"],
+    Supervisor: ["Operator"],
+    Operator: ["Fabricator", "Accounts"],
+    Fabricator: ["QC", "Accounts"],
+    QC: ["Accounts"],
+  };
+  return (paths[stage] ?? [])
+    .filter(
+      (to) =>
+        !(stage === "Supervisor" && to === "Operator") || can(s, e, "assign"),
+    )
+    .filter(
+      (to) => !(stage === "Designer" && to === "MD") || can(s, e, "drawings"),
+    )
+    .filter(
+      (to) =>
+        !["Supervisor", "Operator", "Fabricator", "QC"].includes(to) ||
+        approved,
+    )
+    .filter((to) =>
+      s.employees.some((p) => p.role === to && p.active !== false),
+    );
+};
 export const suggestWorkOrderNumber = (orders: WorkOrder[]) =>
   `WO-${
     Math.max(
@@ -327,6 +475,11 @@ export function initialState(): State {
       stage,
       ownerId,
       createdBy: "accounts",
+      projectType: i % 2 ? "Laser Cutting" : "Fabrication",
+      quantity: i % 2 ? 250 : 80,
+      unit: i % 2 ? "kg" : "pieces",
+      billingReady: stage === "Accounts",
+      issues: [],
       revisions,
       assignments: [
         {
@@ -355,16 +508,35 @@ export function initialState(): State {
     };
   });
   return {
+    employees: [
+      ...employees.map((e) => ({
+        ...e,
+        active: true,
+        title: e.id === "md" ? "MD 1 / Admin" : roleLabel(e.role),
+      })),
+      {
+        id: "md2",
+        name: "Meera Krishnan",
+        role: "MD",
+        initials: "MK",
+        active: true,
+        title: "MD 2 / Admin",
+      },
+    ],
+    userGrants: {},
+    handledRequests: [],
+    projectTypes: ["Fabrication", "Profile Cutting", "Laser Cutting"],
+    units: ["pieces", "kg", "mm", "metres"],
     orders,
     projects,
     grants: {
-      MD: ["allWork", "drawings", "approve", "export", "access"],
-      Accounts: ["allWork", "create", "billing"],
-      Designer: ["drawings"],
-      Supervisor: ["allWork", "assign", "hours"],
-      Operator: ["hours", "forward"],
-      Fabricator: ["forward"],
-      QC: ["forward"],
+      MD: [...capabilities],
+      Accounts: ["create", "billing", "forward", "reportIssue"],
+      Designer: ["drawings", "forward", "reportIssue"],
+      Supervisor: ["assign", "hours", "forward", "reportIssue"],
+      Operator: ["hours", "forward", "reportIssue"],
+      Fabricator: ["forward", "reportIssue"],
+      QC: ["forward", "reportIssue"],
     },
     events: [
       {
@@ -399,11 +571,15 @@ export function initialState(): State {
 export function reducer(state: State, action: Action): State {
   if (action.type === "reset") return initialState();
   if (action.type === "clear") return { ...state, notice: "", error: false };
-  const actor = employees.find((e) => e.id === action.actorId);
+  if (action.requestId && state.handledRequests.includes(action.requestId))
+    return state;
+  const actor = state.employees.find(
+    (e) => e.id === action.actorId && e.active !== false,
+  );
   const fail = (notice: string): State => ({ ...state, notice, error: true });
-  if (!actor) return fail("Select a valid demo employee.");
-  const at = new Date().toISOString();
-  const uid = () => crypto.randomUUID();
+  if (!actor) return fail("Choose an active demo employee.");
+  const at = new Date().toISOString(),
+    uid = () => crypto.randomUUID();
   const event = (title: string, detail: string, orderId?: string): Event => ({
     id: uid(),
     actorId: actor.id,
@@ -423,76 +599,188 @@ export function reducer(state: State, action: Action): State {
     events: [evt, ...state.events],
     notice,
     error: false,
+    handledRequests: action.requestId
+      ? [...state.handledRequests, action.requestId]
+      : state.handledRequests,
     ...extra,
   });
-  if (action.type === "grant") {
+  if (
+    action.type === "grant" ||
+    action.type === "userGrant" ||
+    action.type === "createEmployee" ||
+    action.type === "updateEmployee"
+  ) {
     if (actor.role !== "MD" || !can(state, actor, "access"))
-      return fail("Only the MD demo persona can manage access.");
+      return fail(
+        "Only an Admin demo account can manage employees and permissions.",
+      );
+    if (action.type === "grant") {
+      if (
+        action.role !== "MD" &&
+        ["approve", "access"].includes(action.capability) &&
+        action.enabled
+      )
+        return fail(
+          "Drawing approval and account management are reserved for MD / Admin.",
+        );
+      if (
+        action.role === "MD" &&
+        action.capability === "access" &&
+        !action.enabled
+      )
+        return fail("Admin access management must remain available.");
+      const grants = action.enabled
+        ? [...new Set([...state.grants[action.role], action.capability])]
+        : state.grants[action.role].filter((c) => c !== action.capability);
+      return success(
+        state.orders,
+        event(
+          "Role permission updated",
+          `${roleLabel(action.role)} · ${action.capability}: ${action.enabled ? "allowed" : "restricted"}`,
+        ),
+        "Demo role permissions updated.",
+        { grants: { ...state.grants, [action.role]: grants } },
+      );
+    }
+    if (action.type === "userGrant") {
+      const target = state.employees.find((e) => e.id === action.employeeId);
+      if (!target) return fail("Choose an existing demo employee.");
+      if (
+        target.role !== "MD" &&
+        ["approve", "access"].includes(action.capability) &&
+        action.enabled === true
+      )
+        return fail("This feature is reserved for MD / Admin accounts.");
+      if (
+        target.role === "MD" &&
+        action.capability === "access" &&
+        action.enabled === false
+      )
+        return fail("Keep Admin access management enabled.");
+      const overrides = { ...state.userGrants[target.id] };
+      if (action.enabled === null) delete overrides[action.capability];
+      else overrides[action.capability] = action.enabled;
+      return success(
+        state.orders,
+        event(
+          "Employee permission updated",
+          `${target.name} · ${action.capability}: ${action.enabled === null ? "role default" : action.enabled ? "allowed" : "restricted"}`,
+        ),
+        "Individual demo permission updated immediately.",
+        { userGrants: { ...state.userGrants, [target.id]: overrides } },
+      );
+    }
+    if (action.type === "createEmployee") {
+      if (!action.name.trim() || !roles.includes(action.role))
+        return fail("Enter an employee name and choose a role.");
+      const name = action.name.trim(),
+        id = uid();
+      const person: Employee = {
+        id,
+        name,
+        role: action.role,
+        initials: name
+          .split(/\s+/)
+          .slice(0, 2)
+          .map((n) => n[0])
+          .join("")
+          .toUpperCase(),
+        active: true,
+        title: roleLabel(action.role),
+      };
+      return success(
+        state.orders,
+        event("Demo employee created", `${name} · ${roleLabel(action.role)}`),
+        `${name} can now be selected in the demo account switcher.`,
+        { employees: [...state.employees, person] },
+      );
+    }
+    const target = state.employees.find((e) => e.id === action.employeeId);
+    if (!target || !roles.includes(action.role))
+      return fail("Choose an existing employee and valid role.");
+    if (target.id === actor.id && (!action.active || action.role !== "MD"))
+      return fail(
+        "Use another Admin account to change your own Admin role or deactivate it.",
+      );
     if (
-      action.role === "MD" &&
-      action.capability === "access" &&
-      !action.enabled
+      target.role === "MD" &&
+      (!action.active || action.role !== "MD") &&
+      !state.employees.some(
+        (e) => e.id !== target.id && e.role === "MD" && e.active !== false,
+      )
     )
-      return fail("Keep MD access management available in this demo.");
-    const allowed: Capability[] = action.enabled
-      ? [...new Set([...state.grants[action.role], action.capability])]
-      : state.grants[action.role].filter((c) => c !== action.capability);
+      return fail("Keep at least one active Admin account.");
     return success(
       state.orders,
       event(
-        "Demo permission updated",
-        `${action.role} · ${action.capability} · ${action.enabled ? "enabled" : "disabled"}`,
+        "Demo employee updated",
+        `${target.name} · ${roleLabel(action.role)} · ${action.active ? "active" : "inactive"}`,
       ),
-      "Demo visibility updated. This is not backend RBAC.",
-      { grants: { ...state.grants, [action.role]: allowed } },
+      "Demo employee updated. Existing assignment history is preserved.",
+      {
+        employees: state.employees.map((e) =>
+          e.id === target.id
+            ? {
+                ...e,
+                role: action.role,
+                active: action.active,
+                title: roleLabel(action.role),
+              }
+            : e,
+        ),
+      },
     );
   }
   if (action.type === "create") {
     if (!can(state, actor, "create"))
-      return fail(
-        "Work Order creation is not available to this demo employee.",
-      );
-    const o = action.order;
-    if (
-      !o.project.trim() ||
-      !/^\d{4}-\d{2}-\d{2}$/.test(o.start) ||
-      !/^\d{4}-\d{2}-\d{2}$/.test(o.due) ||
-      o.due < o.start ||
-      !["Regular", "Urgent"].includes(o.priority)
-    )
-      return fail(
-        "Enter a project and valid start/due dates. Due date must not precede start date.",
-      );
-    const number =
-      o.workOrderNumber === undefined
-        ? suggestWorkOrderNumber(state.orders)
-        : o.workOrderNumber.trim();
+      return fail("Your demo account cannot create Work Orders.");
+    const o = action.order,
+      number =
+        o.workOrderNumber?.trim() ?? suggestWorkOrderNumber(state.orders);
     if (!number || number.length > 80)
       return fail("Enter a Work Order number of up to 80 characters.");
+    if (state.orders.some((e) => e.id.toLowerCase() === number.toLowerCase()))
+      return fail("This Work Order number is already in use.");
+    if (!o.po.trim() && !o.dc.trim())
+      return fail("Enter a PO number or a DC number. Both are allowed.");
     if (
-      state.orders.some(
-        (existing) => existing.id.toLowerCase() === number.toLowerCase(),
-      )
+      !o.project.trim() ||
+      !o.projectType.trim() ||
+      !o.unit.trim() ||
+      !Number.isFinite(o.quantity) ||
+      o.quantity <= 0
     )
       return fail(
-        "This Work Order number is already in use. Enter a different number.",
+        "Enter a project, project type, positive required quantity and measurement unit.",
+      );
+    if (
+      !/^\d{4}-\d{2}-\d{2}$/.test(o.start) ||
+      !/^\d{4}-\d{2}-\d{2}$/.test(o.due) ||
+      !Number.isFinite(Date.parse(o.start)) ||
+      !Number.isFinite(Date.parse(o.due)) ||
+      o.due < o.start
+    )
+      return fail(
+        "Enter valid dates. Due date must be on or after the start date.",
       );
     const order: WorkOrder = {
       ...o,
+      id: number,
       project: o.project.trim(),
       po: o.po.trim(),
       dc: o.dc.trim(),
-      id: number,
-      ownerId: "designer",
-      stage: "Designer",
+      stage: "Accounts",
+      ownerId: actor.id,
       createdBy: actor.id,
+      billingReady: false,
+      issues: [],
       revisions: [],
       assignments: [
         {
           id: uid(),
-          employeeId: "designer",
+          employeeId: actor.id,
           assignedBy: actor.id,
-          stage: "Designer",
+          stage: "Accounts",
           at,
         },
       ],
@@ -504,26 +792,45 @@ export function reducer(state: State, action: Action): State {
       [order, ...state.orders],
       event(
         "Work Order created",
-        `${order.project} · routed to the demo Designer`,
-        order.id,
+        "Ready for the Accountant to choose an MD or Designer recipient.",
+        number,
       ),
-      `${order.id} created. Open the Designer workspace to prepare its drawing.`,
-      { projects: [...new Set([...state.projects, order.project])] },
+      `${number} created. Choose Forward to select its first recipient.`,
+      {
+        projects: [...new Set([...state.projects, o.project.trim()])],
+        projectTypes: [
+          ...new Set([...state.projectTypes, o.projectType.trim()]),
+        ],
+        units: [...new Set([...state.units, o.unit.trim()])],
+      },
     );
   }
   const order = state.orders.find((o) => o.id === action.id);
-  if (!order) return fail("This Work Order is no longer available.");
-  const owns = isAssigned(order, actor);
+  if (!order) return fail("This Work Order is not available.");
+  if (!visibleOrders(state, actor).some((o) => o.id === order.id))
+    return fail("This Work Order is not in your demo workspace.");
+  const owns = isAssigned(order, actor),
+    actorStage = stageFor(order, actor);
   let updated = { ...order };
   let evt: Event;
   const route = (to: Stage, recipientId: string, remarks = "") => {
+    const active = activeAssignments(order),
+      affected =
+        active.find((a) => a.employeeId === actor.id) ??
+        (actor.role === "MD"
+          ? active.find((a) => a.stage === order.stage)
+          : undefined);
     updated = {
       ...updated,
       stage: to,
       ownerId: recipientId,
+      billingReady:
+        updated.billingReady ||
+        (to === "Accounts" &&
+          ["Operator", "Fabricator", "QC"].includes(actorStage)),
       assignments: [
         ...order.assignments.map((a) =>
-          !a.endedAt ? { ...a, endedAt: at } : a,
+          a.id === affected?.id ? { ...a, endedAt: at } : a,
         ),
         {
           id: uid(),
@@ -537,22 +844,46 @@ export function reducer(state: State, action: Action): State {
         ...order.transfers,
         {
           id: uid(),
-          from: order.stage,
+          from: actorStage,
           to,
           actorId: actor.id,
           recipientId,
           remarks: remarks.trim(),
           at,
+          elapsedMinutes: affected
+            ? stageMinutes(affected.at, new Date(at).getTime())
+            : 0,
         },
       ],
     };
   };
-  if (action.type === "drawing" || action.type === "saveDrawingDraft") {
-    if (!can(state, actor, "drawings") || !owns || order.stage !== "Designer")
-      return fail("Only the assigned Designer can submit at this stage.");
+  if (action.type === "issue") {
+    if (!can(state, actor, "reportIssue") || !action.description.trim())
+      return fail("Enter a short issue description.");
+    updated.issues = [
+      ...order.issues,
+      {
+        id: uid(),
+        description: action.description.trim(),
+        actorId: actor.id,
+        at,
+      },
+    ];
+    evt = event("Issue reported", action.description.trim(), order.id);
+  } else if (action.type === "drawing" || action.type === "saveDrawingDraft") {
+    if (
+      !can(state, actor, "drawings") ||
+      !(actor.role === "MD" || (owns && actor.role === "Designer")) ||
+      !["Accounts", "Designer", "MD"].includes(actorStage) ||
+      order.billingReady ||
+      currentRevision(order)?.decision === "Approved"
+    )
+      return fail(
+        "Drawings can be prepared by the assigned Designer or MD before production approval.",
+      );
     if (!action.files.length || action.files.some((f) => !validFile(f.name)))
       return fail(
-        "Choose PDF, PNG, JPG/JPEG, DWG, DXF, STEP, STP or STF drawing files.",
+        "Choose supported drawing files: PDF, PNG, JPG/JPEG, DWG, DXF, STEP, STP or STF.",
       );
     if (action.type === "saveDrawingDraft") {
       updated.drawingDraft = {
@@ -565,40 +896,52 @@ export function reducer(state: State, action: Action): State {
         state.orders.map((o) => (o.id === order.id ? updated : o)),
         event(
           "Drawing draft saved",
-          "Files staged in browser memory; not yet sent to MD.",
+          "Files remain in this demo browser session.",
           order.id,
         ),
-        `${order.id}: drawing draft saved in this browser session.`,
+        `${order.id}: drawing draft saved. It has not been sent for approval.`,
       );
     }
+    if (currentRevision(order) && !currentRevision(order)?.decision)
+      return fail(
+        "This drawing is already awaiting MD review. Review it before submitting another revision.",
+      );
+    const reviewer = state.employees.find(
+      (e) =>
+        e.id === (action.recipientId ?? "md") &&
+        e.role === "MD" &&
+        e.active !== false,
+    );
+    if (!reviewer) return fail("Choose an active MD for drawing approval.");
     updated.drawingDraft = undefined;
-    const revision: Revision = {
-      id: uid(),
-      number: order.revisions.length + 1,
-      files: action.files,
-      note: action.note.trim(),
-      submittedBy: actor.id,
-      at,
-    };
-    updated.revisions = [...order.revisions, revision];
-    route("MD", "md");
+    updated.revisions = [
+      ...order.revisions,
+      {
+        id: uid(),
+        number: order.revisions.length + 1,
+        files: action.files,
+        note: action.note.trim(),
+        submittedBy: actor.id,
+        at,
+      },
+    ];
+    route("MD", reviewer.id, "Drawing submitted for approval.");
     evt = event(
       "Drawing submitted",
-      `Revision ${revision.number} · ${action.files.length} file(s)`,
+      `Revision ${updated.revisions.length} sent to ${reviewer.name}.`,
       order.id,
     );
   } else if (action.type === "review") {
     const rev = currentRevision(order);
     if (
       !can(state, actor, "approve") ||
+      actor.role !== "MD" ||
       order.stage !== "MD" ||
       !rev ||
       rev.id !== action.revisionId ||
       rev.decision
     )
-      return fail(
-        "Only the current submitted revision can be reviewed by an authorized demo employee.",
-      );
+      return fail("Only an MD can review the current submitted drawing.");
     if (!action.approve && !action.note.trim())
       return fail("Add a short note explaining the requested changes.");
     updated.revisions = order.revisions.map((r) =>
@@ -612,46 +955,69 @@ export function reducer(state: State, action: Action): State {
           }
         : r,
     );
-    route(
-      action.approve ? "Supervisor" : "Designer",
-      action.approve ? "supervisor" : "designer",
-    );
+    if (!action.approve) {
+      const designer =
+        state.employees.find(
+          (e) => e.id === rev.submittedBy && e.active !== false,
+        ) ??
+        state.employees.find(
+          (e) => e.role === "Designer" && e.active !== false,
+        );
+      if (!designer)
+        return fail("An active drawing author is needed for revision.");
+      route(designer.role, designer.id, action.note);
+    }
     evt = event(
       action.approve ? "Drawing approved" : "Drawing changes requested",
-      action.note.trim() || `Revision ${rev.number}`,
+      action.note.trim() || "Ready for MD to forward to a Supervisor.",
       order.id,
     );
   } else if (action.type === "assign") {
-    const recipient = employees.find(
-      (e) => e.id === action.employeeId && e.role === "Operator",
+    const recipient = state.employees.find(
+      (e) =>
+        e.id === action.employeeId &&
+        e.role === "Operator" &&
+        e.active !== false,
     );
     if (
       !can(state, actor, "assign") ||
-      order.stage !== "Supervisor" ||
+      !(
+        (owns && actorStage === "Supervisor") ||
+        (actor.role === "MD" && order.stage === "Supervisor")
+      ) ||
       currentRevision(order)?.decision !== "Approved" ||
-      !recipient
+      !recipient ||
+      completed(order)
     )
-      return fail(
-        "An approved drawing and valid Operator are required for assignment.",
-      );
+      return fail("Assign an active Operator only after drawing approval.");
     route("Operator", recipient.id);
     evt = event("Operator assigned", recipient.name, order.id);
   } else if (action.type === "hours") {
     if (
       !can(state, actor, "hours") ||
-      !visibleOrders(state, actor).some((o) => o.id === order.id) ||
-      !["Supervisor", "Operator"].includes(actor.role)
+      !["MD", "Supervisor", "Operator"].includes(actor.role)
     )
-      return fail(
-        "Labour recording is available to the Supervisor and assigned Operator demo personas.",
-      );
+      return fail("You do not have permission to record labour hours.");
     if (
       !action.person.trim() ||
       !/^\d{4}-\d{2}-\d{2}$/.test(action.date) ||
       !Number.isFinite(action.hours) ||
       action.hours <= 0
     )
-      return fail("Enter a labour name, work date and positive hours.");
+      return fail("Enter the labour name, work date and positive hours.");
+    const normalize = (v: string) =>
+      v.trim().replace(/\s+/g, " ").toLowerCase();
+    if (
+      order.hours.some(
+        (h) =>
+          normalize(h.person) === normalize(action.person) &&
+          h.date === action.date &&
+          h.hours === action.hours,
+      )
+    )
+      return fail(
+        "These hours are already recorded. Use the shared entry below; you do not need to enter it again.",
+      );
     updated.hours = [
       ...order.hours,
       {
@@ -669,49 +1035,58 @@ export function reducer(state: State, action: Action): State {
       order.id,
     );
   } else if (action.type === "forward") {
-    const paths: Partial<Record<Stage, Stage[]>> = {
-      Operator: ["Fabricator"],
-      Fabricator: ["QC", "Accounts"],
-      QC: ["Accounts"],
-    };
-    const recipient = employees.find(
-      (e) => e.id === action.recipientId && e.role === action.to,
+    const recipient = state.employees.find(
+      (e) =>
+        e.id === action.recipientId &&
+        e.role === action.to &&
+        e.active !== false,
     );
     if (
-      !can(state, actor, "forward") ||
-      !owns ||
-      actor.role !== order.stage ||
-      !paths[order.stage]?.includes(action.to) ||
-      !recipient
+      !recipient ||
+      !allowedDestinations(state, order, actor).includes(action.to)
     )
       return fail(
-        "Choose a valid recipient on the permitted route for your assigned work.",
+        "Choose a permitted role and active receiving employee. Production needs an MD-approved drawing.",
+      );
+    if (
+      actorStage === "Designer" &&
+      action.to === "MD" &&
+      !currentRevision(order)
+    )
+      return fail(
+        "Attach and submit a drawing from the Drawings section first.",
+      );
+    if (
+      action.to === "MD" &&
+      currentRevision(order)?.decision === "Changes requested"
+    )
+      return fail(
+        "Submit a revised drawing before sending it back for approval.",
       );
     route(action.to, recipient.id, action.remarks);
     evt = event(
       "Work forwarded",
-      `${order.stage} → ${action.to} · ${recipient.name}${action.remarks?.trim() ? ` · ${action.remarks.trim()}` : ""}`,
+      `${roleLabel(actorStage)} → ${roleLabel(action.to)} · ${recipient.name}${action.remarks?.trim() ? ` · ${action.remarks.trim()}` : ""}`,
       order.id,
     );
   } else {
-    if (!can(state, actor, "billing") || order.stage !== "Accounts")
+    if (!can(state, actor, "billing") || !order.billingReady)
       return fail(
-        "Accounts status can be updated only after work reaches Accounts.",
+        "Billing is available after production forwards this Work Order to Accounts.",
       );
     if (
       !["Not checked", "Yes", "No"].includes(action.billing.billed) ||
       !["Not recorded", "Pending", "Completed"].includes(action.billing.invoice)
     )
       return fail("Choose a valid billing and invoice status.");
-    updated.billing = {
-      ...action.billing,
-      invoice: action.billing.dc ? action.billing.invoice : "Not recorded",
-      actorId: actor.id,
-      at,
-    };
+    updated.billing = { ...action.billing, actorId: actor.id, at };
     evt = event(
-      "Accounts status updated",
-      `Billed: ${updated.billing.billed} · DC invoice: ${updated.billing.invoice}`,
+      action.billing.invoice === "Completed"
+        ? "Invoice completed"
+        : "Invoice status updated",
+      action.billing.invoice === "Completed"
+        ? "Work Order fully completed."
+        : `Invoice: ${action.billing.invoice}`,
       order.id,
     );
   }

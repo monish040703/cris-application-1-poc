@@ -1,16 +1,25 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import type { Dispatch, FormEvent } from "react";
-import { employee, employees } from "./model";
-import type { Action, Employee, Stage, WorkOrder } from "./model";
+import {
+  allowedDestinations,
+  roleLabel,
+  stageFor,
+  currentRevision,
+} from "./model";
+import type { Action, Employee, Stage, State, WorkOrder } from "./model";
 import { Badge, Icon, Modal } from "./ui";
 export function ForwardOrder({
   orders,
+  state,
+  onPrepareDrawing,
   actor,
   initialId,
   dispatch,
   onClose,
 }: {
   orders: WorkOrder[];
+  state: State;
+  onPrepareDrawing: (id: string) => void;
   actor: Employee;
   initialId: string;
   dispatch: Dispatch<Action>;
@@ -18,26 +27,51 @@ export function ForwardOrder({
 }) {
   const [orderId, setOrderId] = useState(initialId);
   const order = orders.find((o) => o.id === orderId) ?? orders[0];
-  const destinations: Stage[] =
-    order.stage === "Operator"
-      ? ["Fabricator"]
-      : order.stage === "Fabricator"
-        ? ["QC", "Accounts"]
-        : ["Accounts"];
+  const destinations = allowedDestinations(state, order, actor);
   const [choice, setChoice] = useState<Stage>(destinations[0]);
   const destination = destinations.includes(choice) ? choice : destinations[0];
-  const recipients = employees.filter((e) => e.role === destination);
+  const recipients = state.employees.filter(
+    (e) => e.role === destination && e.active !== false,
+  );
+  const stage = stageFor(order, actor),
+    needsDrawing =
+      stage === "Designer" &&
+      destination === "MD" &&
+      !order.drawingDraft?.files.length;
+  const sent = useRef(false),
+    requestId = useRef(crypto.randomUUID());
   function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     const f = new FormData(e.currentTarget);
-    dispatch({
-      type: "forward",
+    if (sent.current || needsDrawing || !destination) return;
+    sent.current = true;
+    const base = {
       actorId: actor.id,
       id: order.id,
-      to: destination,
-      recipientId: String(f.get("recipient")),
-      remarks: String(f.get("remarks") ?? ""),
-    });
+      requestId: requestId.current,
+    };
+    if (destination === "MD" && stage === "Designer" && order.drawingDraft) {
+      dispatch({
+        ...base,
+        type: "drawing",
+        files: order.drawingDraft.files,
+        note: order.drawingDraft.note,
+        recipientId: String(f.get("recipient")),
+      });
+    } else if (stage === "Supervisor" && destination === "Operator")
+      dispatch({
+        ...base,
+        type: "assign",
+        employeeId: String(f.get("recipient")),
+      });
+    else
+      dispatch({
+        ...base,
+        type: "forward",
+        to: destination,
+        recipientId: String(f.get("recipient")),
+        remarks: String(f.get("remarks") ?? ""),
+      });
     onClose();
   }
   return (
@@ -73,7 +107,7 @@ export function ForwardOrder({
         </label>
         <label>
           From employee
-          <input readOnly value={`${actor.name} · ${actor.role}`} />
+          <input readOnly value={`${actor.name} · ${roleLabel(actor.role)}`} />
         </label>
         <label>
           Forward to role
@@ -83,7 +117,9 @@ export function ForwardOrder({
             onChange={(e) => setChoice(e.target.value as Stage)}
           >
             {destinations.map((d) => (
-              <option key={d}>{d}</option>
+              <option key={d} value={d}>
+                {roleLabel(d)}
+              </option>
             ))}
           </select>
         </label>
@@ -96,7 +132,7 @@ export function ForwardOrder({
           >
             {recipients.map((e) => (
               <option key={e.id} value={e.id}>
-                {e.name} · {e.role}
+                {e.name} · {e.title ?? roleLabel(e.role)}
               </option>
             ))}
           </select>
@@ -114,17 +150,43 @@ export function ForwardOrder({
           <Icon name="file" size={17} />
           <p>
             The Work Order, approved drawing references and revision history
-            stay linked. Forwarded by{" "}
-            <strong>{employee(order.ownerId).name}</strong>; recipient and time
-            are recorded.
+            stay linked. Forwarded by <strong>{actor.name}</strong>; recipient
+            and time are recorded.
           </p>
         </div>
+        {needsDrawing && (
+          <div className="full erp-info-note">
+            <Icon name="pen" />
+            <div>
+              <p>
+                Save a drawing draft before sending this Work Order to MD for
+                approval.
+              </p>
+              <button
+                type="button"
+                className="erp-btn secondary"
+                onClick={() => onPrepareDrawing(order.id)}
+              >
+                Add a drawing
+              </button>
+            </div>
+          </div>
+        )}
+        {stage === "MD" && currentRevision(order)?.decision !== "Approved" && (
+          <p className="full erp-field-note">
+            Production recipients become available only after MD approves the
+            drawing.
+          </p>
+        )}
         <div className="erp-form-actions full">
           <button type="button" className="erp-btn secondary" onClick={onClose}>
             Cancel
           </button>
-          <button className="erp-btn primary">
-            Confirm forward
+          <button
+            className="erp-btn primary"
+            disabled={needsDrawing || !destination || !recipients.length}
+          >
+            Confirm Forward
             <Icon name="arrow" size={16} />
           </button>
         </div>
