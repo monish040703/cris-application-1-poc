@@ -1,14 +1,85 @@
 # Cris Application 1 POC
 
-## Presentation demo — frontend only
+## Collaborator quick start - frontend review
 
-Open **`cris erp new 1.code-workspace`** in VS Code. From the project folder, run `cd frontend`, `npm ci` on first setup, then `npm run dev`. Open **http://127.0.0.1:5173/**. No API/database start is needed.
+This is the existing **CRIS New ERP frontend prototype**, with a React/Vite/TypeScript interface and fictional, in-memory workflow data. The repository is **private**: collaborators must already have GitHub access before cloning. Ask the repository owner for access if GitHub reports the repository is unavailable. Never put access tokens or passwords into clone commands or source files.
 
-The default frontend covers both MD/Admin accounts, Accountant, Designer, Supervisor, individual Machine Operators, Fabricator/Fitter and Quality Control. Use **Demo account - switch employee** at the top. The latest frontend includes task-first dashboards, editable Work Order numbering, PO-or-DC validation, project types/quantity/units, manually selected recipients, MD drawing approval, shared labour records, Report Issue, individual demo permissions and Invoice Completed tracking. The original four-role demo remains at `?legacy=1`.
+### 1. Clone and open in VS Code
 
-All records are fictional. Changes and selected files stay in browser memory and reset on refresh. No real login, backend RBAC or persistent/private file service is implemented. Camera/microphone APIs are not used, and profit/net-profit values are absent. No backend/database or deployment work is included in this prototype revision.
+Requirements: Git, Node.js **24 or newer** (or supported Node **22.13+ within 22.x**), and npm **10 or newer**. See `frontend/package.json` for the supported runtime ranges. Python, PostgreSQL, environment files and backend credentials are **not needed to review this frontend**.
 
-See the [walkthrough](docs/DEMO-WALKTHROUGH.md), [frontend LLD](docs/LLD-FRONTEND-WORKFLOW.md) and [developer audit](docs/CHANGE_AUDIT.md). From `frontend/`, run `npm test`, `npm run lint`, `npm run typecheck` and `npm run build`.
+```sh
+git clone https://github.com/monish040703/cris-application-1-poc.git
+cd cris-application-1-poc
+```
+
+In VS Code, choose **File -> Open Workspace from File**, then open **`cris erp new 1.code-workspace`** from the cloned folder. If the `code` command is installed, you can instead run:
+
+```sh
+code "cris erp new 1.code-workspace"
+```
+
+### 2. Install and run
+
+From the cloned repository root:
+
+```sh
+cd frontend
+npm ci
+npm run dev
+```
+
+Open the **Local URL printed by Vite**, normally **http://127.0.0.1:5173/**. Leave the terminal running; Ctrl+C stops it. Open the Vite URL, not `index.html` directly. If the default port is occupied, run:
+
+```sh
+npm run dev -- --port 5175
+```
+
+No backend/API/database start or `.env` setup is required. The current prototype has **no real login**; use **Demo account - switch employee** at the top to explore it.
+
+### 3. Review the complete demonstration
+
+- **Accountant:** create a Work Order with an editable suggested/manual number, PO or DC reference, project/type, quantity/unit, dates and priority. Use Forward to choose an MD or Designer and a specific employee.
+- **Designer / MD 1 / MD 2:** select/drop/paste drawing files, save a session-only draft, submit for MD review, request changes with a note or approve. Both MD accounts share the Admin role. Approved work can be forwarded to Supervisor.
+- **Supervisor / Machine Operator:** assign an individual Operator, see the same shared labour records, record daily hours, report issues and forward work. Operators can send to Fabricator or directly to Accounts; Fabricator can choose QC or Accounts; QC can forward to Accounts.
+- **Accountant / Billing / DC:** review pending work and explicitly confirm **Invoice Completed** to move a Work Order to Completed Work Orders.
+- **MD / Admin:** view operations/issues/history, create/manage fictional employee accounts, change individual demo permissions, and grant/revoke CSV/Excel exports. Separate employee inboxes and assignment/forwarding history update immediately.
+
+For exact steps, supported drawing formats and source-file responsibilities, read [the presentation walkthrough](docs/DEMO-WALKTHROUGH.md). The previous four-role demo remains available at **`?legacy=1`** on the same Vite URL; its Foundation check is optional and is not needed for frontend review.
+
+**Demo limits:** all records are fictional. Data, selected files, draft drawings and permission changes stay only in browser memory and reset on refresh/reset. Files are not uploaded to a private server. Demo account switching and frontend capability checks are not secure backend authentication/RBAC. No profit/net-profit values or calculations are present. Camera/microphone APIs are not used. There is no client portal.
+
+### 4. Run checks before proposing changes
+
+From `frontend/`:
+
+```sh
+npm test
+npm run lint
+npm run typecheck
+npm run build
+```
+
+The latest frontend implementation was verified with **32 automated tests**, lint, typecheck, production build and desktop/laptop/mobile browser walkthroughs. Actual dated results and limitations are recorded in [the developer change audit](docs/CHANGE_AUDIT.md); this is not a guarantee that an untested machine or later change passes.
+
+### 5. Collaborate without replacing the existing application
+
+Read [AGENTS.md](AGENTS.md), [the frontend LLD](docs/LLD-FRONTEND-WORKFLOW.md) and [the walkthrough](docs/DEMO-WALKTHROUGH.md) first. Review the current prototype and propose changes on a separate branch. For example, from the repository root, using a new branch name:
+
+```sh
+git switch -c codex/frontend-review
+```
+
+Make focused frontend edits, run the checks above and update `docs/CHANGE_AUDIT.md` with the files changed and tests actually run. Review the diff for credentials or private files before committing. To share an approved frontend proposal:
+
+```sh
+git add frontend docs/CHANGE_AUDIT.md
+git diff --cached
+git commit -m "Describe the frontend change"
+git push -u origin codex/frontend-review
+```
+
+Open a pull request in this same repository, explaining the user-facing change and verification. Do not force-push, replace remotes, commit credentials/private uploads, or change `cris-application-1`. Backend/API/authentication/database changes, migrations and deployment are outside the current authorization and need separate approval. The sections below preserve foundation reference information; **they are not steps required to run the frontend demo**.
 
 ## Backend foundation
 
