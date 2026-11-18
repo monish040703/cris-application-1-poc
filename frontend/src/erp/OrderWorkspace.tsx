@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { BillingInputs } from "./BillingInputs";
 import type { Dispatch, FormEvent } from "react";
 import {
   can,
@@ -11,6 +12,7 @@ import {
   isAssigned,
   activeAssignments,
   allowedDestinations,
+  allowedReforwardDestinations,
   completed,
   durationLabel,
   roleLabel,
@@ -405,11 +407,13 @@ export function OrderWorkspace({
   dispatch,
   onClose,
   onForward,
+  onReforward,
   onIssue,
   initialTab = "Overview",
 }: {
   order: WorkOrder;
   onForward: () => void;
+  onReforward: () => void;
   onIssue: () => void;
   initialTab?: string;
   state: State;
@@ -521,6 +525,25 @@ export function OrderWorkspace({
             <button className="erp-btn primary" onClick={onForward}>
               <Icon name="arrow" size={18} />
               Forward
+            </button>
+          )}
+          {owns && (
+            <button
+              className="erp-btn secondary"
+              onClick={onReforward}
+              disabled={
+                !allowedReforwardDestinations(state, order, actor).length
+              }
+              title={
+                completed(order)
+                  ? "This Work Order is completed"
+                  : !can(state, actor, "reforward")
+                    ? "MD has restricted Reforward for this employee"
+                    : "Choose another permitted employee"
+              }
+            >
+              <Icon name="flow" size={18} />
+              Reforward
             </button>
           )}
           {can(state, actor, "reportIssue") && (
@@ -726,70 +749,86 @@ export function OrderWorkspace({
                   className="erp-form"
                   onSubmit={(e) => {
                     e.preventDefault();
+                    const values = new FormData(e.currentTarget);
                     submit({
                       type: "billing",
                       actorId: actor.id,
                       id: order.id,
-                      billing,
+                      billing: {
+                        ...billing,
+                        dcDate: String(values.get("dcDate") ?? ""),
+                        billNumber: String(values.get("billNumber") ?? ""),
+                      },
                     });
                   }}
                 >
-                  <div className="full erp-check-row">
-                    <label>
-                      <input
-                        type="checkbox"
-                        checked={billing.billing}
-                        onChange={(e) =>
-                          setBilling({ ...billing, billing: e.target.checked })
-                        }
-                      />
-                      Handled through Billing
-                    </label>
-                    <label>
-                      <input
-                        type="checkbox"
-                        checked={billing.dc}
-                        onChange={(e) =>
-                          setBilling({ ...billing, dc: e.target.checked })
-                        }
-                      />
-                      Handled through DC
-                    </label>
-                  </div>
-                  <label>
-                    Billed?
-                    <select
-                      aria-label="Billed status"
-                      value={billing.billed}
-                      onChange={(e) =>
-                        setBilling({
-                          ...billing,
-                          billed: e.target.value as Billing["billed"],
-                        })
-                      }
-                    >
-                      <option>Not checked</option>
-                      <option>Yes</option>
-                      <option>No</option>
-                    </select>
-                  </label>
-                  <label>
-                    Invoice status
-                    <select
-                      aria-label="DC invoice status"
-                      value={billing.invoice}
-                      onChange={(e) =>
-                        setBilling({
-                          ...billing,
-                          invoice: e.target.value as Billing["invoice"],
-                        })
-                      }
-                    >
-                      <option>Not recorded</option>
-                      <option>Pending</option>
-                      <option>Completed</option>
-                    </select>
-                  </label>
+                  <BillingInputs order={order} />
+                  {!order.dc && (
+                    <>
+                      <div className="full erp-check-row">
+                        <label>
+                          <input
+                            type="checkbox"
+                            checked={billing.billing}
+                            onChange={(e) =>
+                              setBilling({
+                                ...billing,
+                                billing: e.target.checked,
+                              })
+                            }
+                          />
+                          Handled through Billing
+                        </label>
+                        <label>
+                          <input
+                            type="checkbox"
+                            checked={billing.dc}
+                            onChange={(e) =>
+                              setBilling({ ...billing, dc: e.target.checked })
+                            }
+                          />
+                          Handled through DC
+                        </label>
+                      </div>
+                      <label>
+                        Billed?
+                        <select
+                          aria-label="Billed status"
+                          value={billing.billed}
+                          onChange={(e) =>
+                            setBilling({
+                              ...billing,
+                              billed: e.target.value as Billing["billed"],
+                            })
+                          }
+                        >
+                          <option>Not checked</option>
+                          <option>Yes</option>
+                          <option>No</option>
+                        </select>
+                      </label>
+                      <label>
+                        Invoice status
+                        <select
+                          aria-label="DC invoice status"
+                          value={billing.invoice}
+                          disabled={billing.invoice === "Completed"}
+                          onChange={(e) =>
+                            setBilling({
+                              ...billing,
+                              invoice: e.target.value as Billing["invoice"],
+                            })
+                          }
+                        >
+                          <option>Not recorded</option>
+                          <option>Pending</option>
+                          {billing.invoice === "Completed" && (
+                            <option>Completed</option>
+                          )}
+                        </select>
+                      </label>
+                    </>
+                  )}
                   <label className="full erp-invoice-checkbox">
                     <input
                       type="checkbox"
@@ -817,15 +856,27 @@ export function OrderWorkspace({
                 </form>
               ) : (
                 <div className="erp-detail-grid">
+                  {order.dc && (
+                    <p>
+                      DC Date:{" "}
+                      <strong>
+                        {order.billing.dcDate
+                          ? dateLabel(order.billing.dcDate)
+                          : "Not entered"}
+                      </strong>
+                    </p>
+                  )}
+                  <p>
+                    Bill Number:{" "}
+                    <strong>{order.billing.billNumber || "Not entered"}</strong>
+                  </p>
                   <p>
                     Billed: <strong>{order.billing.billed}</strong>
                   </p>
                   <p>
-                    DC invoice:{" "}
+                    Invoice:{" "}
                     <strong>
-                      {order.billing.dc
-                        ? order.billing.invoice
-                        : "Not applicable"}
+                      {completed(order) ? "Completed" : "Pending"}
                     </strong>
                   </p>
                 </div>
@@ -1223,18 +1274,25 @@ export function OrderWorkspace({
                   <span className="erp-timeline-dot" />
                   <div>
                     <strong>
+                      {t.action === "Reforward" ? "Reforward · " : "Forward · "}
                       {roleLabel(t.from)} → {roleLabel(t.to)}
                     </strong>
                     <p>
-                      {employee(t.actorId).name} forwarded to{" "}
-                      {employee(t.recipientId).name}
+                      {employee(t.actorId).name}{" "}
+                      {t.action === "Reforward" ? "reforwarded" : "forwarded"}{" "}
+                      to {employee(t.recipientId).name}
                     </p>
                     {t.remarks && (
                       <p className="erp-transfer-remarks">{t.remarks}</p>
                     )}
                     <small>
-                      {shortTime(t.at)} · Previous stage:{" "}
+                      {shortTime(t.at)} ·{" "}
+                      {t.action === "Reforward"
+                        ? "Time with previous employee:"
+                        : "Previous stage:"}{" "}
                       {durationLabel(t.elapsedMinutes ?? 0)}
+                      {t.fromEmployeeId &&
+                        ` with ${employee(t.fromEmployeeId).name}`}
                     </small>
                   </div>
                 </div>

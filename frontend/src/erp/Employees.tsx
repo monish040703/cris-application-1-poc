@@ -9,6 +9,7 @@ const featureNames: Record<(typeof capabilities)[number], string> = {
   assign: "Assign Operators",
   hours: "Record labour hours",
   forward: "Forward Work Orders",
+  reforward: "Reforward Work Orders",
   billing: "Update Billing / DC",
   create: "Create Work Orders",
   approve: "Approve drawings",

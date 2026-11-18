@@ -11,6 +11,7 @@ import {
   can,
   activeAssignments,
   allowedDestinations,
+  allowedReforwardDestinations,
   completed,
   isAssigned,
   roleLabel,
@@ -328,6 +329,7 @@ const capabilityLabels: Record<Capability, string> = {
   assign: "Assign Operator",
   hours: "Labour hours",
   forward: "Forward work",
+  reforward: "Reforward work",
   billing: "Billing / DC",
   create: "Create work",
   approve: "Approve drawings",
@@ -390,6 +392,7 @@ export default function ErpApp() {
   const [selectedTab, setSelectedTab] = useState("Overview");
   const [reporting, setReporting] = useState<string | null>(null);
   const [forwarding, setForwarding] = useState<string | null>(null);
+  const [reforwarding, setReforwarding] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
   const [menu, setMenu] = useState(false);
   const [reset, setReset] = useState(false);
@@ -508,6 +511,20 @@ export default function ErpApp() {
                     Forward
                   </button>
                 )}
+                <button
+                  className="erp-btn secondary"
+                  disabled={
+                    !allowedReforwardDestinations(state, o, actor).length
+                  }
+                  onClick={() => setReforwarding(o.id)}
+                  title={
+                    can(state, actor, "reforward")
+                      ? "Choose another permitted employee"
+                      : "MD has restricted Reforward for this employee"
+                  }
+                >
+                  Reforward
+                </button>
                 {can(state, actor, "reportIssue") && (
                   <button
                     className="erp-text-btn"
@@ -703,6 +720,7 @@ export default function ErpApp() {
                   setEmployeeId(e.target.value);
                   setSelected(null);
                   setForwarding(null);
+                  setReforwarding(null);
                   dispatch({ type: "clear" });
                   navigate("Dashboard");
                 }}
@@ -1401,6 +1419,7 @@ export default function ErpApp() {
           order={selectedOrder}
           initialTab={selectedTab}
           onForward={() => setForwarding(selectedOrder.id)}
+          onReforward={() => setReforwarding(selectedOrder.id)}
           onIssue={() => setReporting(selectedOrder.id)}
           state={state}
           actor={actor}
@@ -1409,6 +1428,22 @@ export default function ErpApp() {
             setSelected(null);
             dispatch({ type: "clear" });
           }}
+        />
+      )}
+      {reforwarding && available.some((o) => o.id === reforwarding) && (
+        <ForwardOrder
+          key={`reforward-${actor.id}-${reforwarding}`}
+          mode="reforward"
+          orders={available.filter((o) => o.id === reforwarding)}
+          state={state}
+          actor={actor}
+          initialId={reforwarding}
+          dispatch={dispatch}
+          onPrepareDrawing={(id) => {
+            setReforwarding(null);
+            open(id, "Drawings");
+          }}
+          onClose={() => setReforwarding(null)}
         />
       )}
       {reset && (

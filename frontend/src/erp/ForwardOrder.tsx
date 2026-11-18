@@ -2,6 +2,8 @@ import { useRef, useState } from "react";
 import type { Dispatch, FormEvent } from "react";
 import {
   allowedDestinations,
+  allowedReforwardDestinations,
+  isAssigned,
   roleLabel,
   stageFor,
   currentRevision,
@@ -16,7 +18,9 @@ export function ForwardOrder({
   initialId,
   dispatch,
   onClose,
+  mode = "forward",
 }: {
+  mode?: "forward" | "reforward";
   orders: WorkOrder[];
   state: State;
   onPrepareDrawing: (id: string) => void;
@@ -27,14 +31,21 @@ export function ForwardOrder({
 }) {
   const [orderId, setOrderId] = useState(initialId);
   const order = orders.find((o) => o.id === orderId) ?? orders[0];
-  const destinations = allowedDestinations(state, order, actor);
+  const reforward = mode === "reforward";
+  const destinations = reforward
+    ? allowedReforwardDestinations(state, order, actor)
+    : allowedDestinations(state, order, actor);
   const [choice, setChoice] = useState<Stage>(destinations[0]);
   const destination = destinations.includes(choice) ? choice : destinations[0];
   const recipients = state.employees.filter(
-    (e) => e.role === destination && e.active !== false,
+    (e) =>
+      e.role === destination &&
+      e.active !== false &&
+      (!reforward || (e.id !== actor.id && !isAssigned(order, e))),
   );
   const stage = stageFor(order, actor),
     needsDrawing =
+      !reforward &&
       stage === "Designer" &&
       destination === "MD" &&
       !order.drawingDraft?.files.length;
@@ -50,7 +61,19 @@ export function ForwardOrder({
       id: order.id,
       requestId: requestId.current,
     };
-    if (destination === "MD" && stage === "Designer" && order.drawingDraft) {
+    if (reforward) {
+      dispatch({
+        ...base,
+        type: "reforward",
+        to: destination,
+        recipientId: String(f.get("recipient")),
+        remarks: String(f.get("remarks") ?? ""),
+      });
+    } else if (
+      destination === "MD" &&
+      stage === "Designer" &&
+      order.drawingDraft
+    ) {
       dispatch({
         ...base,
         type: "drawing",
@@ -76,7 +99,7 @@ export function ForwardOrder({
   }
   return (
     <Modal
-      title="Forward Work Order"
+      title={reforward ? "Reforward Work Order" : "Forward Work Order"}
       kicker="Individual employee handoff"
       onClose={onClose}
     >
@@ -91,28 +114,30 @@ export function ForwardOrder({
         <Badge stage={order.stage} />
       </div>
       <form className="erp-form" onSubmit={submit}>
-        <label className="full">
-          Select Work Order
-          <select
-            aria-label="Forward Work Order selection"
-            value={order.id}
-            onChange={(e) => setOrderId(e.target.value)}
-          >
-            {orders.map((o) => (
-              <option key={o.id} value={o.id}>
-                {o.id} · {o.project}
-              </option>
-            ))}
-          </select>
-        </label>
+        {!reforward && (
+          <label className="full">
+            Select Work Order
+            <select
+              aria-label="Forward Work Order selection"
+              value={order.id}
+              onChange={(e) => setOrderId(e.target.value)}
+            >
+              {orders.map((o) => (
+                <option key={o.id} value={o.id}>
+                  {o.id} · {o.project}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
         <label>
           From employee
           <input readOnly value={`${actor.name} · ${roleLabel(actor.role)}`} />
         </label>
         <label>
-          Forward to role
+          {reforward ? "Select Role" : "Forward to role"}
           <select
-            aria-label="Forward to role"
+            aria-label={reforward ? "Reforward to role" : "Forward to role"}
             value={destination}
             onChange={(e) => setChoice(e.target.value as Stage)}
           >
@@ -124,10 +149,10 @@ export function ForwardOrder({
           </select>
         </label>
         <label className="full">
-          Receiving employee
+          {reforward ? "Select Employee" : "Receiving employee"}
           <select
             name="recipient"
-            aria-label="Forward to employee"
+            aria-label={reforward ? "Select Employee" : "Forward to employee"}
             key={`${order.id}-${destination}`}
           >
             {recipients.map((e) => (
@@ -138,7 +163,7 @@ export function ForwardOrder({
           </select>
         </label>
         <label className="full">
-          Handoff remarks <small>Optional</small>
+          {reforward ? "Short note" : "Handoff remarks"} <small>Optional</small>
           <textarea
             name="remarks"
             rows={3}
@@ -150,8 +175,9 @@ export function ForwardOrder({
           <Icon name="file" size={17} />
           <p>
             The Work Order, approved drawing references and revision history
-            stay linked. Forwarded by <strong>{actor.name}</strong>; recipient
-            and time are recorded.
+            stay linked. {reforward ? "Reforwarded" : "Forwarded"} by{" "}
+            <strong>{actor.name}</strong>; recipient, time and previous employee
+            duration are recorded in this demo only.
           </p>
         </div>
         {needsDrawing && (
@@ -178,6 +204,12 @@ export function ForwardOrder({
             drawing.
           </p>
         )}
+        {reforward && !destinations.length && (
+          <p className="full erp-field-note">
+            No permitted recipients. Check the employee's Reforward permission
+            with MD. Production still needs an MD-approved drawing.
+          </p>
+        )}
         <div className="erp-form-actions full">
           <button type="button" className="erp-btn secondary" onClick={onClose}>
             Cancel
@@ -186,7 +218,7 @@ export function ForwardOrder({
             className="erp-btn primary"
             disabled={needsDrawing || !destination || !recipients.length}
           >
-            Confirm Forward
+            {reforward ? "Confirm Reforward" : "Confirm Forward"}
             <Icon name="arrow" size={16} />
           </button>
         </div>

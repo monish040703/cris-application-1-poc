@@ -24,6 +24,7 @@ export const capabilities = [
   "assign",
   "hours",
   "forward",
+  "reforward",
   "billing",
   "create",
   "approve",
@@ -104,6 +105,9 @@ export interface Assignment {
   endedAt?: string;
 }
 export interface Transfer {
+  action?: "Forward" | "Reforward";
+  fromEmployeeId?: string;
+  billingReadyBeforeTransfer?: boolean;
   id: string;
   from: Stage;
   to: Stage;
@@ -122,6 +126,8 @@ export interface Hours {
   at: string;
 }
 export interface Billing {
+  dcDate?: string;
+  billNumber?: string;
   billing: boolean;
   dc: boolean;
   billed: "Not checked" | "Yes" | "No";
@@ -231,6 +237,14 @@ type Mutation =
     }
   | {
       type: "forward";
+      actorId: string;
+      id: string;
+      to: Stage;
+      recipientId: string;
+      remarks?: string;
+    }
+  | {
+      type: "reforward";
       actorId: string;
       id: string;
       to: Stage;
@@ -368,6 +382,41 @@ export const allowedDestinations = (
       s.employees.some((p) => p.role === to && p.active !== false),
     );
 };
+// Presentation permissions only. Reforward is deliberately not the next-stage route.
+export const allowedReforwardDestinations = (
+  s: State,
+  o: WorkOrder,
+  e: Employee,
+): Stage[] => {
+  if (
+    !can(s, e, "reforward") ||
+    completed(o) ||
+    !isAssigned(o, e) ||
+    stageFor(o, e) !== e.role
+  )
+    return [];
+  const approved = currentRevision(o)?.decision === "Approved";
+  return stages.filter(
+    (to) =>
+      (!["Supervisor", "Operator", "Fabricator", "QC"].includes(to) ||
+        approved) &&
+      s.employees.some(
+        (p) =>
+          p.role === to &&
+          p.active !== false &&
+          p.id !== e.id &&
+          !isAssigned(o, p),
+      ),
+  );
+};
+export const validBillingDate = (value: string) => {
+  if (!value) return true;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const date = new Date(`${value}T00:00:00Z`);
+  return (
+    Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value
+  );
+};
 export const suggestWorkOrderNumber = (orders: WorkOrder[]) =>
   `WO-${
     Math.max(
@@ -414,6 +463,8 @@ const blankBilling = (): Billing => ({
   dc: false,
   billed: "Not checked",
   invoice: "Not recorded",
+  dcDate: "",
+  billNumber: "",
 });
 export function initialState(): State {
   const projects = [
@@ -531,12 +582,12 @@ export function initialState(): State {
     projects,
     grants: {
       MD: [...capabilities],
-      Accounts: ["create", "billing", "forward", "reportIssue"],
-      Designer: ["drawings", "forward", "reportIssue"],
-      Supervisor: ["assign", "hours", "forward", "reportIssue"],
-      Operator: ["hours", "forward", "reportIssue"],
-      Fabricator: ["forward", "reportIssue"],
-      QC: ["forward", "reportIssue"],
+      Accounts: ["create", "billing", "forward", "reforward", "reportIssue"],
+      Designer: ["drawings", "forward", "reforward", "reportIssue"],
+      Supervisor: ["assign", "hours", "forward", "reforward", "reportIssue"],
+      Operator: ["hours", "forward", "reforward", "reportIssue"],
+      Fabricator: ["forward", "reforward", "reportIssue"],
+      QC: ["forward", "reforward", "reportIssue"],
     },
     events: [
       {
@@ -813,7 +864,12 @@ export function reducer(state: State, action: Action): State {
     actorStage = stageFor(order, actor);
   let updated = { ...order };
   let evt: Event;
-  const route = (to: Stage, recipientId: string, remarks = "") => {
+  const route = (
+    to: Stage,
+    recipientId: string,
+    remarks = "",
+    kind: "Forward" | "Reforward" = "Forward",
+  ) => {
     const active = activeAssignments(order),
       affected =
         active.find((a) => a.employeeId === actor.id) ??
@@ -825,9 +881,17 @@ export function reducer(state: State, action: Action): State {
       stage: to,
       ownerId: recipientId,
       billingReady:
-        updated.billingReady ||
-        (to === "Accounts" &&
-          ["Operator", "Fabricator", "QC"].includes(actorStage)),
+        kind === "Reforward"
+          ? to === "Accounts" &&
+            currentRevision(order)?.decision === "Approved" &&
+            (order.billingReady ||
+              order.transfers.some((t) => t.billingReadyBeforeTransfer) ||
+              order.assignments.some((a) =>
+                ["Operator", "Fabricator", "QC"].includes(a.stage),
+              ))
+          : updated.billingReady ||
+            (to === "Accounts" &&
+              ["Operator", "Fabricator", "QC"].includes(actorStage)),
       assignments: [
         ...order.assignments.map((a) =>
           a.id === affected?.id ? { ...a, endedAt: at } : a,
@@ -844,6 +908,9 @@ export function reducer(state: State, action: Action): State {
         ...order.transfers,
         {
           id: uid(),
+          action: kind,
+          fromEmployeeId: affected?.employeeId,
+          billingReadyBeforeTransfer: order.billingReady,
           from: actorStage,
           to,
           actorId: actor.id,
@@ -1034,6 +1101,28 @@ export function reducer(state: State, action: Action): State {
       `${action.person.trim()} · ${action.date} · ${action.hours} hours`,
       order.id,
     );
+  } else if (action.type === "reforward") {
+    const recipient = state.employees.find(
+      (e) =>
+        e.id === action.recipientId &&
+        e.role === action.to &&
+        e.active !== false,
+    );
+    if (
+      !recipient ||
+      recipient.id === actor.id ||
+      isAssigned(order, recipient) ||
+      !allowedReforwardDestinations(state, order, actor).includes(action.to)
+    )
+      return fail(
+        "Choose a permitted role and another active employee. MD approval is required before production.",
+      );
+    route(action.to, recipient.id, action.remarks, "Reforward");
+    evt = event(
+      "Work reforwarded",
+      `${actor.name} → ${recipient.name} · ${roleLabel(action.to)}${action.remarks?.trim() ? ` · ${action.remarks.trim()}` : ""}`,
+      order.id,
+    );
   } else if (action.type === "forward") {
     const recipient = state.employees.find(
       (e) =>
@@ -1079,14 +1168,31 @@ export function reducer(state: State, action: Action): State {
       !["Not recorded", "Pending", "Completed"].includes(action.billing.invoice)
     )
       return fail("Choose a valid billing and invoice status.");
-    updated.billing = { ...action.billing, actorId: actor.id, at };
+    const dcDate = order.dc ? (action.billing.dcDate ?? "").trim() : "";
+    const billNumber = (action.billing.billNumber ?? "").trim();
+    if (!validBillingDate(dcDate) || billNumber.length > 100)
+      return fail(
+        "Enter a valid DC Date and a Bill Number of up to 100 characters.",
+      );
+    updated.billing = {
+      ...action.billing,
+      dcDate,
+      billNumber,
+      actorId: actor.id,
+      at,
+    };
+    const invoiceChanged = action.billing.invoice !== order.billing.invoice;
     evt = event(
-      action.billing.invoice === "Completed"
-        ? "Invoice completed"
-        : "Invoice status updated",
-      action.billing.invoice === "Completed"
-        ? "Work Order fully completed."
-        : `Invoice: ${action.billing.invoice}`,
+      invoiceChanged
+        ? action.billing.invoice === "Completed"
+          ? "Invoice completed"
+          : "Invoice status updated"
+        : "Billing details saved",
+      invoiceChanged
+        ? action.billing.invoice === "Completed"
+          ? "Work Order fully completed."
+          : `Invoice: ${action.billing.invoice}`
+        : `Bill Number: ${billNumber || "Not entered"}${order.dc ? ` · DC Date: ${dcDate || "Not entered"}` : ""}`,
       order.id,
     );
   }

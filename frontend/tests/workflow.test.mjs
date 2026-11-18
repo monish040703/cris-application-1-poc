@@ -549,3 +549,353 @@ test("permission controls cannot delegate MD-only approval or employee managemen
     assert(!m.can(changed, person(changed, "operator-a"), capability));
   }
 });
+
+const reforward = (s, id, actorId, to, recipientId, remarks = "", requestId) =>
+  m.reducer(s, {
+    type: "reforward",
+    id,
+    actorId,
+    to,
+    recipientId,
+    remarks,
+    requestId,
+  });
+
+test("all assigned operational roles and both MDs can Reforward to an earlier or other department", () => {
+  for (const [id, actorId, to, recipientId] of [
+    ["WO-1042", "accounts", "Designer", "designer"],
+    ["WO-1047", "md", "Designer", "designer"],
+    ["WO-1046", "designer", "MD", "md2"],
+    ["WO-1045", "supervisor", "Designer", "designer"],
+    ["WO-1048", "operator-a", "Designer", "designer"],
+    ["WO-1044", "fabricator", "Operator", "operator-b"],
+    ["WO-1043", "qc", "Accounts", "accounts"],
+  ]) {
+    const s = reforward(m.initialState(), id, actorId, to, recipientId);
+    assert(!s.error, `${actorId}: ${s.notice}`);
+    assert.equal(get(s, id).ownerId, recipientId);
+    assert.equal(get(s, id).stage, to);
+    assert(m.isAssigned(get(s, id), person(s, recipientId)));
+    assert(!m.isAssigned(get(s, id), person(s, actorId)));
+    assert.equal(s.events[0].title, "Work reforwarded");
+  }
+  const s = m.initialState();
+  const o = get(s, "WO-1047");
+  o.ownerId = "md2";
+  o.assignments[0].employeeId = "md2";
+  assert(!reforward(s, o.id, "md2", "MD", "md").error);
+});
+
+test("Reforward permits a different employee in the same role without altering normal Forward routes", () => {
+  const s = m.initialState(),
+    o = get(s, "WO-1048"),
+    actor = person(s, "operator-a");
+  assert(!m.allowedDestinations(s, o, actor).includes("Operator"));
+  assert(m.allowedReforwardDestinations(s, o, actor).includes("Operator"));
+  const changed = reforward(s, o.id, actor.id, "Operator", "operator-b");
+  assert(!changed.error);
+  assert.equal(get(changed, o.id).ownerId, "operator-b");
+});
+
+test("MD can revoke Reforward per role or employee without revoking normal Forward", () => {
+  let s = m.reducer(m.initialState(), {
+    type: "grant",
+    actorId: "md",
+    role: "QC",
+    capability: "reforward",
+    enabled: false,
+  });
+  assert(reforward(s, "WO-1043", "qc", "Designer", "designer").error);
+  assert(!forward(s, "WO-1043", "qc", "Accounts", "accounts").error);
+  s = m.reducer(s, {
+    type: "userGrant",
+    actorId: "md2",
+    employeeId: "qc",
+    capability: "reforward",
+    enabled: true,
+  });
+  assert(!reforward(s, "WO-1043", "qc", "Designer", "designer").error);
+  s = m.reducer(s, {
+    type: "userGrant",
+    actorId: "md",
+    employeeId: "qc",
+    capability: "reforward",
+    enabled: false,
+  });
+  assert(reforward(s, "WO-1043", "qc", "Designer", "designer").error);
+});
+
+test("Reforward never bypasses MD drawing approval for production recipients", () => {
+  for (const [to, recipientId] of [
+    ["Supervisor", "supervisor"],
+    ["Operator", "operator-a"],
+    ["Fabricator", "fabricator"],
+    ["QC", "qc"],
+  ]) {
+    const s = m.initialState(),
+      o = get(s, "WO-1046");
+    assert(
+      !m.allowedReforwardDestinations(s, o, person(s, "designer")).includes(to),
+    );
+    assert(reforward(s, o.id, "designer", to, recipientId).error);
+  }
+});
+
+test("Reforward rejects self, inactive/wrong-role/already-assigned recipients and an unassigned MD", () => {
+  const s = m.initialState();
+  assert(reforward(s, "WO-1048", "operator-a", "Operator", "operator-a").error);
+  assert(reforward(s, "WO-1043", "qc", "Designer", "accounts").error);
+  assert(reforward(s, "WO-1043", "md2", "Designer", "designer").error);
+  s.employees.find((e) => e.id === "designer").active = false;
+  assert(reforward(s, "WO-1043", "qc", "Designer", "designer").error);
+  get(s, "WO-1048").assignments.push({
+    id: "existing",
+    employeeId: "operator-b",
+    assignedBy: "supervisor",
+    stage: "Operator",
+    at: new Date().toISOString(),
+  });
+  assert(reforward(s, "WO-1048", "operator-a", "Operator", "operator-b").error);
+});
+
+test("Reforward preserves parallel assignments and records distinct actor, recipient, timestamp, note and elapsed time", () => {
+  const s = m.initialState(),
+    o = get(s, "WO-1043");
+  o.assignments[0].at = new Date(Date.now() - 15 * 60000).toISOString();
+  o.assignments.push({
+    id: "parallel",
+    employeeId: "operator-b",
+    assignedBy: "supervisor",
+    stage: "Operator",
+    at: new Date().toISOString(),
+  });
+  const next = reforward(
+    s,
+    o.id,
+    "qc",
+    "Designer",
+    "designer",
+    "Check the drawing reference",
+    "reforward-1",
+  );
+  const changed = get(next, o.id),
+    transfer = changed.transfers.at(-1);
+  assert(m.isAssigned(changed, person(next, "operator-b")));
+  assert(!m.isAssigned(changed, person(next, "qc")));
+  assert.equal(transfer.action, "Reforward");
+  assert.equal(transfer.fromEmployeeId, "qc");
+  assert.equal(transfer.actorId, "qc");
+  assert.equal(transfer.recipientId, "designer");
+  assert.equal(transfer.remarks, "Check the drawing reference");
+  assert(transfer.elapsedMinutes >= 15);
+  assert(Number.isFinite(Date.parse(transfer.at)));
+  assert.equal(
+    reforward(
+      next,
+      o.id,
+      "qc",
+      "Designer",
+      "designer",
+      "duplicate",
+      "reforward-1",
+    ),
+    next,
+  );
+  assert(reforward(next, o.id, "qc", "Accounts", "accounts").error);
+});
+
+test("Reforward away from Billing removes current billing readiness, and returning from production history restores it", () => {
+  let s = reforward(m.initialState(), "WO-1043", "qc", "Accounts", "accounts");
+  assert(get(s, "WO-1043").billingReady);
+  s = reforward(s, "WO-1043", "accounts", "Designer", "designer");
+  assert(!get(s, "WO-1043").billingReady);
+  assert(
+    m.reducer(s, {
+      type: "billing",
+      actorId: "accounts",
+      id: "WO-1043",
+      billing: { ...get(s, "WO-1043").billing, invoice: "Completed" },
+    }).error,
+  );
+  s = reforward(s, "WO-1043", "designer", "Accounts", "accounts");
+  assert(get(s, "WO-1043").billingReady);
+});
+
+test("returning an unapproved drawing to Accountant does not make it final billing work", () => {
+  const s = reforward(
+    m.initialState(),
+    "WO-1046",
+    "designer",
+    "Accounts",
+    "accounts",
+  );
+  assert(!s.error);
+  assert(!get(s, "WO-1046").billingReady);
+  assert(!m.completed(get(s, "WO-1046")));
+});
+
+test("DC billing keeps one original DC reference and saves date/number without completing the invoice", () => {
+  let s = m.initialState();
+  const o = get(s, "WO-1042"),
+    originalDC = o.dc;
+  s = m.reducer(s, {
+    type: "billing",
+    actorId: "accounts",
+    id: o.id,
+    billing: {
+      ...o.billing,
+      dcDate: "2026-11-18",
+      billNumber: "  INV-2026-018  ",
+      invoice: "Pending",
+    },
+  });
+  assert(!s.error);
+  assert.equal(get(s, o.id).dc, originalDC);
+  assert.equal(get(s, o.id).billing.dcDate, "2026-11-18");
+  assert.equal(get(s, o.id).billing.billNumber, "INV-2026-018");
+  assert.equal(m.workStatus(get(s, o.id)), "Invoice pending");
+  s = m.reducer(s, {
+    type: "billing",
+    actorId: "accounts",
+    id: o.id,
+    billing: { ...get(s, o.id).billing, invoice: "Completed" },
+  });
+  assert(m.completed(get(s, o.id)));
+  assert(reforward(s, o.id, "accounts", "Designer", "designer").error);
+  s = m.reducer(s, {
+    type: "billing",
+    actorId: "accounts",
+    id: o.id,
+    billing: { ...get(s, o.id).billing, invoice: "Pending" },
+  });
+  assert(!m.completed(get(s, o.id)));
+  assert.equal(get(s, o.id).billing.billNumber, "INV-2026-018");
+});
+
+test("regular no-DC billing preserves existing flags and never requires or retains a DC date", () => {
+  let s = forward(
+    m.initialState(),
+    "WO-1048",
+    "operator-a",
+    "Accounts",
+    "accounts",
+  );
+  const o = get(s, "WO-1048");
+  s = m.reducer(s, {
+    type: "billing",
+    actorId: "accounts",
+    id: o.id,
+    billing: {
+      ...o.billing,
+      billing: true,
+      billed: "Yes",
+      dcDate: "",
+      billNumber: "BILL-100",
+      invoice: "Completed",
+    },
+  });
+  assert(!s.error);
+  assert(m.completed(get(s, o.id)));
+  assert.equal(get(s, o.id).billing.dcDate, "");
+  assert.equal(get(s, o.id).billing.billed, "Yes");
+  assert.equal(get(s, o.id).billing.billNumber, "BILL-100");
+});
+
+test("invalid billing dates/numbers do not mutate saved billing state", () => {
+  for (const invalid of [
+    { dcDate: "2026-02-30" },
+    { dcDate: "not-a-date" },
+    { billNumber: "x".repeat(101) },
+  ]) {
+    const s = m.initialState(),
+      before = get(s, "WO-1042").billing;
+    const next = m.reducer(s, {
+      type: "billing",
+      actorId: "accounts",
+      id: "WO-1042",
+      billing: { ...before, ...invalid },
+    });
+    assert(next.error);
+    assert.deepEqual(get(next, "WO-1042").billing, before);
+  }
+});
+
+test("saved billing date and number survive unrelated work and permission updates", () => {
+  let s = m.initialState();
+  const billing = {
+    ...get(s, "WO-1042").billing,
+    dcDate: "2026-11-18",
+    billNumber: "INV-118",
+    invoice: "Pending",
+  };
+  s = m.reducer(s, {
+    type: "billing",
+    actorId: "accounts",
+    id: "WO-1042",
+    billing,
+  });
+  s = create(s, { workOrderNumber: "CRIS-PRESERVE" });
+  s = forward(s, "CRIS-PRESERVE", "accounts", "MD", "md2");
+  s = m.reducer(s, {
+    type: "userGrant",
+    actorId: "md2",
+    employeeId: "qc",
+    capability: "reforward",
+    enabled: false,
+  });
+  s = forward(s, "WO-1048", "operator-a", "Accounts", "accounts");
+  assert.equal(get(s, "WO-1042").billing.dcDate, "2026-11-18");
+  assert.equal(get(s, "WO-1042").billing.billNumber, "INV-118");
+  assert(!m.completed(get(s, "WO-1042")));
+});
+
+test("saving billing metadata does not duplicate an invoice completion event or change completion", () => {
+  let s = m.initialState();
+  s = m.reducer(s, {
+    type: "billing",
+    actorId: "accounts",
+    id: "WO-1042",
+    billing: { ...get(s, "WO-1042").billing, invoice: "Completed" },
+  });
+  s = m.reducer(s, {
+    type: "billing",
+    actorId: "accounts",
+    id: "WO-1042",
+    billing: {
+      ...get(s, "WO-1042").billing,
+      dcDate: "2026-11-18",
+      billNumber: "INV-FINAL",
+    },
+  });
+  assert(m.completed(get(s, "WO-1042")));
+  assert.equal(s.events[0].title, "Billing details saved");
+  assert.equal(
+    s.events.filter((e) => e.title === "Invoice completed").length,
+    1,
+  );
+});
+
+test("Reforward recipients come from current ERP users, including newly added Accountants", () => {
+  let s = m.reducer(m.initialState(), {
+    type: "createEmployee",
+    actorId: "md",
+    name: "Second Accountant",
+    role: "Accounts",
+  });
+  const target = s.employees.find((e) => e.name === "Second Accountant");
+  s = reforward(s, "WO-1043", "qc", "Accounts", target.id);
+  assert(!s.error);
+  assert(m.isAssigned(get(s, "WO-1043"), target));
+  assert(m.visibleOrders(s, target).some((o) => o.id === "WO-1043"));
+});
+
+test("already-received Billing work can return from an earlier department even without seeded production history", () => {
+  let s = m.initialState();
+  assert(get(s, "WO-1042").billingReady);
+  s = reforward(s, "WO-1042", "accounts", "Designer", "designer");
+  assert(!get(s, "WO-1042").billingReady);
+  s = reforward(s, "WO-1042", "designer", "Accounts", "accounts");
+  assert(!s.error);
+  assert(get(s, "WO-1042").billingReady);
+  assert(!m.completed(get(s, "WO-1042")));
+});
