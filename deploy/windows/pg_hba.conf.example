@@ -1,0 +1,7 @@
+# Put these specific rules before any installer-provided broad localhost rule.
+host cris_erp_production cris_erp_migrator 127.0.0.1/32 scram-sha-256
+host cris_erp_production cris_erp_runtime  127.0.0.1/32 scram-sha-256
+host cris_erp_production cris_erp_backup   127.0.0.1/32 scram-sha-256
+host all cris_erp_migrator,cris_erp_runtime,cris_erp_backup 0.0.0.0/0 reject
+host all cris_erp_migrator,cris_erp_runtime,cris_erp_backup ::/0 reject
+# Preserve only separately reviewed DBA access.

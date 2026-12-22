@@ -1,0 +1,15 @@
+<service>
+  <id>CrisErp</id>
+  <name>CRIS Manufacturing ERP</name>
+  <description>Loopback-only CRIS FastAPI and React origin</description>
+  <executable>C:\CRIS\ERP\venv\Scripts\python.exe</executable>
+  <arguments>C:\CRIS\ERP\deploy\windows\start.py C:\ProgramData\CRIS\secrets\runtime.json</arguments>
+  <workingdirectory>C:\CRIS\ERP\backend</workingdirectory>
+  <env name="PYTHONPATH" value="C:\CRIS\ERP\backend"/>
+  <depend>CrisPostgres</depend>
+  <startmode>Automatic</startmode>
+  <onfailure action="restart" delay="10 sec"/>
+  <stoptimeout>45 sec</stoptimeout>
+  <logpath>C:\ProgramData\CRIS\logs</logpath>
+  <log mode="roll"/>
+</service>

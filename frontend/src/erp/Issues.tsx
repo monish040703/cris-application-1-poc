@@ -80,7 +80,7 @@ export function ReportIssue({
           )}
         </label>
         <p className="erp-field-note full">
-          Reported by {actor.name}. The demo records the time automatically.
+          Reported by {actor.name}. The report time is recorded automatically.
         </p>
         <div className="full erp-form-actions">
           <button type="button" className="erp-btn secondary" onClick={onClose}>

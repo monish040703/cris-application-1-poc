@@ -1,0 +1,12 @@
+tunnel: REPLACE_WITH_APPROVED_TUNNEL_UUID
+credentials-file: /etc/cloudflared/erp-tunnel.json
+ingress:
+  - hostname: erp.crisgroup.co.in
+    service: http://127.0.0.1:8000
+    originRequest:
+      access:
+        required: true
+        teamName: REPLACE_WITH_ZERO_TRUST_TEAM
+        audTag:
+          - REPLACE_WITH_ACCESS_APPLICATION_AUDIENCE
+  - service: http_status:404

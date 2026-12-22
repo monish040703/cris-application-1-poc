@@ -1,6 +1,6 @@
 # Phase 2 — final security and initial migration proposal
 
-Awaiting approval · 19 October 2026. Read with [Auth/RBAC LLD](LLD-AUTH-RBAC.md) and [local database safeguards](LOCAL-POSTGRES.md). This is a documentation plan, not a migration script. No code, SQL revision, database access, privilege change, user provisioning or deployment is authorized by this draft.
+Backend code and additive migration-file preparation approved 18 November 2026; execution, privileges, provisioning, commits/pushes and deployment remain gated. Read with [Auth/RBAC LLD](LLD-AUTH-RBAC.md) and [local safeguards](LOCAL-POSTGRES.md). The original 19 October proposals below are retained for context; the current-workflow reconciliation and latest explicit user decisions govern.
 
 ## Defaults comparison
 
@@ -110,8 +110,51 @@ After successful schema creation but before real user records, a tested downgrad
 
 For an application rollback, stop auth writes, revoke all Phase 2 sessions/reset tokens through a controlled owner operation and restore runtime restrictions, so stale credentials cannot revive on re-upgrade. Never automatically drop users/roles or delete audit evidence. Maintenance deletion and expired recovery secrets are not undone by code rollback; retention/backup decisions must account for that.
 
-## Approval requested
+## Original approval request (historical)
 
-Approve/revise this schema/ACL direction and settle: local certificate trust; recovery delivery +30-minute token proposal; first-Admin operator; local password-only scope/MFA release stage; proposed throttle limits; remaining password/session/email/role/grant policies; maintenance boundary and non-audit retention. Then explicitly authorize **code/revision preparation only**, or separately authorize a reviewed test migration/grant rehearsal after its exact SQL/HBA/backup artifacts are available. Until that approval, no implementation or database change proceeds.
+Approve/revise this schema/ACL direction and settle: local certificate trust; recovery delivery +30-minute token proposal; first-Admin operator; local password-only scope/MFA release stage; proposed throttle limits; remaining password/session/email/role/grant policies; maintenance boundary and non-audit retention. Then explicitly authorize **code/revision preparation only**, or separately authorize a reviewed test migration/grant rehearsal after its exact SQL/HBA/backup artifacts are available. Code preparation has since been approved as recorded below; database execution remains unapproved.
 
 References: [PostgreSQL 17 privileges](https://www.postgresql.org/docs/17/ddl-priv.html), [creator-specific default privileges](https://www.postgresql.org/docs/17/sql-alterdefaultprivileges.html), [OWASP recovery](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html), [session management](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html). Checked 19 October 2026; project defaults are the user's choices, with remaining proposals identified above.
+
+## Current workflow reconciliation — 18 November 2026
+
+**Backend code and additive migration-file preparation approved 18 November 2026; execution/deployment not approved.** Repository comparison selects `monish040703/cris-application-1-poc` at `e50e7729d06bf842ea5a40f92f563c761b836a47`, not the older `cris-new-erp` source. The seven-role frontend is the compatibility baseline; preserve it while server-backed features are verified. The attached production specification supersedes earlier four-role business assumptions, but does not authorize migration execution or production changes.
+
+Changes to the earlier proposal, effective only after approval:
+
+- Seed seven roles: Admin (MD 1 and MD 2 are distinct users with the same protected role), Accountant, Designer, Supervisor, Machine Operator, Fabricator/Fitter and QC. Support further role rows without schema changes. Seed no fictional employees or passwords. Keep current UI labels; map them explicitly to server role keys.
+- Latest explicit user decision supersedes earlier time-limit proposals: individual finance-view grants have **no automatic expiration**. Only Admin can issue/revoke them; check active/unrevoked access on every request. No `expires_at` field is introduced. View never confers edit, approval or delegation; no finance calculations or data modules.
+- Retain the ten-table auth schema, without a grant-expiry field. Do not seed operational business permissions until the corresponding module's contract is reviewed. Later operational permissions support explicit individual allow/restrict overrides, with deny taking precedence; they must not reuse the finance-only grant table. Their additive schema/API is reviewed in the workflow stage.
+- Retain approved security defaults: Argon2id, minimum 12 characters plus common-password rejection, Admin-only provisioning, single-use recovery, account and IP throttling, 30-minute idle/12-hour absolute sessions, Secure/HttpOnly/SameSite=Lax cookies and CSRF, last-active-Admin protection, 90-day configurable audit retention. Production is blocked until Admin MFA enrollment, enforcement and recovery are implemented and tested.
+- Recommended remaining local defaults for approval: 10-minute pre-login lifetime; five-minute recent authentication for sensitive access changes; 30-minute reset tokens; five failures/account and 30/IP per 15 minutes with a 15-minute temporary block; maximum password length 128; normalized email identity; multiple sessions allowed. Use a local mail sink for development and a selected real mail provider for release. No trust-store installation, service purchase or live credential provisioning is implied.
+
+### First implementation stage proposed for approval
+
+Prepare authentication/RBAC code and the additive migration **file only**, with no migration execution, role grants, bootstrap execution, production configuration, commit, push or deployment:
+
+- Existing `backend/app/{config,main,models}.py` and `backend/alembic/env.py`: validated configuration, router registration, shared metadata and explicit auth-model/version-schema setup. Preserve health response contracts and lazy database startup.
+- `backend/app/auth/{models,schemas,passwords,sessions,dependencies,service,routes,recovery}.py`: password validation/hashing, opaque sessions, CSRF, authenticated actor, login/logout/current session, throttle enforcement and one-time recovery. No tokens in logs or response models beyond their intended protected delivery.
+- `backend/app/rbac/{models,schemas,permissions,dependencies,service,routes}.py`: protected Admin operations, configurable role memberships, permission evaluation, explicit individual finance-view grants and last-Admin checks. Evaluate authorization on every protected request; do not accept actor identity from frontend fields.
+- `backend/app/audit.py`, `provision.py`: sanitized transactional audit and one-time CLI bootstrap preparation. Do not run bootstrap or create employee accounts in this stage.
+- `backend/alembic/versions/0001_auth_rbac.py`, `backend/sql/auth_rbac_privileges.sql`: reviewed additive auth schema and credential-free least-privilege setup artifact. Keep runtime and migration credentials separate; do not apply SQL/HBA changes.
+- Dependency manifests/locks and safe `.env.example` entries only for variables actually consumed by the approved code. Do not copy local credentials to Vercel. Exact provider variables remain conditional until hosting/storage/mail are selected.
+- Backend unit/contract tests cover expiry boundaries, hashing/recovery, CSRF, denied/forged roles, last Admin, finance grant revocation/no implicit expiry, throttling, sanitized errors and transactional audit behavior. Preserve foundation tests and frontend regressions. PostgreSQL migration/concurrency/ACL tests remain unverified until a separately approved isolated execution rehearsal.
+
+Keep the current frontend working during this first backend stage; replace its switcher/reset/seed records only in the real authenticated experience after the API and database rehearsal pass. A small session-aware frontend client must be reviewed before using cookies; the current health-only client intentionally omits credentials.
+
+### Subsequent stages and release gates
+
+1. Review exact SQL/HBA/backup artifacts and inventory the approved test target; obtain execution approval. Verify backup restoration and least privilege before test migration; do not overwrite a populated database. Apply to development only after a separate successful rehearsal and approval.
+2. Prepare Work Order/project, assignments, drawings/revisions/decisions, labour, issues, billing and permanent audit contracts/migrations. Preserve PO-or-DC creation, distinct Forward/Reforward, parallel assignments, approval before production and Invoice Completed as final completion. Do not import fictional seed records. Do not invent quantity-progress formulas, payment/tax/inventory or issue escalation rules.
+3. Connect existing UI modules incrementally to authenticated APIs with stable DTOs, version/conflict handling and idempotent mutations. Private storage/provider selection, upload limits/scanning, mail, MFA and backup settings require concrete service approval. Backend hosting remains a decision; retain FastAPI/PostgreSQL rather than rewrite the stack.
+4. Run real PostgreSQL persistence/restart, authorization/concurrency, private-file and full workflow tests; deploy only to an isolated Vercel Preview using non-production services after the implementation is verified and deployment is approved. Reuse the existing Vercel project. No backend-free demo deployment counts as completed ERP delivery.
+5. Request explicit production promotion, production migrations and service-change approval. Existing Git main pushes automatically deploy the frontend to production: do not push development work to main. Any later approved push must use a reviewed feature branch/Preview path, with preview credentials isolated from production.
+
+Rollback: retain the private baseline Git bundle and patches; use compatible code rollback without destructive resets. Rehearse migrations against isolated data, capture role/ACL state, and prefer additive/forward fixes. Never automatically downgrade/drop tables containing records. Database restore requires its own verified target, write-stop and approval; the source checkpoint is not a database backup.
+
+### Current approval and next execution gate
+
+The user approved **backend auth/RBAC code and migration-file preparation** on 18 November 2026, with seven roles and finance viewing grants until revoked (no automatic expiry). This authorizes local code/template/test preparation only. Database/schema/privilege execution, CA installation, external-service provisioning/costs, commits/pushes and Preview/Production deployment remain separate approval gates. If these choices need revision, resolve them before dependent code.
+
+
+Implementation artifact note: `0001_auth_rbac.py` now contains frozen create-only PostgreSQL DDL and deterministic role/catalog seeds; `backend/sql/auth_rbac_privileges.sql` is a credential-free, exact-target-guarded psql review artifact, not executed. Alembic permits only the two isolated 127.0.0.1:55432 development/test databases. It stores its version in `cris_auth`; a separately approved administrator creates that empty schema first. Runtime column/table rights are explicit; no blanket future-table, audit UPDATE/DELETE, or maintenance privileges are granted. Bootstrap is a separate advisory-lock CLI, not a web endpoint or migration seed. Downgrade refuses automatic data deletion; recovery requires a separately approved plan. Exact HBA placement, fresh target inventory, backup/restore evidence and real PostgreSQL tests remain the next execution gate. No new credentials, HBA entries, tables or privileges have been applied.

@@ -57,7 +57,7 @@ def test_startup_does_not_connect_and_shutdown_disposes(main_module, settings, m
     engine.dispose.assert_called_once()
 
 
-def test_engine_is_lazy_and_metadata_empty(settings, monkeypatch):
+def test_engine_is_lazy_and_prepared_auth_metadata_only(settings, monkeypatch):
     def forbidden_connect(*args, **kwargs):
         raise AssertionError("Engine creation must not connect")
 
@@ -66,7 +66,8 @@ def test_engine_is_lazy_and_metadata_empty(settings, monkeypatch):
     assert engine.pool.size() == 5
     assert engine.echo is False
     assert engine.hide_parameters is True
-    assert not Base.metadata.tables
+    # Auth definitions are prepared; startup still must never create/connect.
+    assert all(t.schema in {"cris_auth", "cris_erp"} for t in Base.metadata.tables.values())
     engine.dispose()
 
 

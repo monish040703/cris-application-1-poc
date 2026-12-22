@@ -1,0 +1,9 @@
+{
+  "APP_ENV": "production",
+  "PUBLIC_APP_ORIGIN": "https://erp.crisgroup.co.in",
+  "CRIS_STATIC_DIR": "C:\\CRIS\\ERP\\frontend\\dist",
+  "DATABASE_URL": "postgresql+psycopg://cris_erp_runtime@127.0.0.1:5432/cris_erp_production",
+  "PGPASSFILE": "C:\\ProgramData\\CRIS\\secrets\\runtime.pgpass",
+  "AUTH_THROTTLE_HMAC_KEY": "REPLACE_IN_PRIVATE_FILE",
+  "PRIVATE_CAD_ENABLED": "false"
+}

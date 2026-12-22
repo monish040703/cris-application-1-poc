@@ -1,12 +1,12 @@
 import { useState } from "react";
 import type { Dispatch, FormEvent } from "react";
-import { can, capabilities, roleLabel, roles } from "./model";
+import { can, capabilities, roleLabel, roles, previewRoles } from "./model";
 import type { Action, Employee, Role, State } from "./model";
 import { Icon, Modal, ConfirmDialog } from "./ui";
 const featureNames: Record<(typeof capabilities)[number], string> = {
   allWork: "View all Work Orders",
   drawings: "Upload drawings",
-  assign: "Assign Operators",
+  assign: "Allocate production work",
   hours: "Record labour hours",
   forward: "Forward Work Orders",
   reforward: "Reforward Work Orders",
@@ -16,6 +16,13 @@ const featureNames: Record<(typeof capabilities)[number], string> = {
   export: "Download CSV / Excel",
   access: "Manage employee access",
   reportIssue: "Report issues",
+  holdApproval: "Decide Fitter Hold requests",
+  viewWork: "View assigned Work Orders",
+  viewDrawing: "View drawings",
+  reports: "View reports",
+  edit: "Edit authorised Work Order fields",
+  profit: "View Profit",
+  netProfit: "View Net Profit",
 };
 export function Employees({
   state,
@@ -26,6 +33,8 @@ export function Employees({
   actor: Employee;
   dispatch: Dispatch<Action>;
 }) {
+  const availableRoles = state.clientPreview ? previewRoles : roles.filter((role) => !["Production", "Procurement", "Fitter"].includes(role));
+  const availableFeatures = state.clientPreview ? capabilities : capabilities.slice(0, 12);
   const [creating, setCreating] = useState(false);
   const [pendingCreate, setPendingCreate] = useState<Action | null>(null);
   const [selected, setSelected] = useState("operator-a");
@@ -109,7 +118,7 @@ export function Employees({
                           })
                         }
                       >
-                        {roles.map((r) => (
+                        {availableRoles.map((r) => (
                           <option key={r} value={r}>
                             {roleLabel(r)}
                           </option>
@@ -170,7 +179,7 @@ export function Employees({
           </select>
         </div>
         <div className="erp-feature-grid">
-          {capabilities.map((c) => (
+          {availableFeatures.map((c) => (
             <label key={c}>
               <span>
                 <strong>{featureNames[c]}</strong>
@@ -237,7 +246,7 @@ export function Employees({
             <label className="full">
               Role
               <select name="role" aria-label="New employee role">
-                {roles.map((r) => (
+                {availableRoles.map((r) => (
                   <option key={r} value={r}>
                     {roleLabel(r)}
                   </option>

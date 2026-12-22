@@ -3491,3 +3491,57 @@
   margin-top: 4px;
   line-height: 1.5;
 }
+
+/* Authenticated entry reuses the existing ERP form/panel design. */
+.erp-auth-screen {
+  min-height: 100vh;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: #f3f6fa;
+}
+.erp-auth-panel {
+  width: min(100%, 480px);
+  padding: 32px;
+}
+.erp-auth-panel h1 {
+  margin: 12px 0;
+  font-size: 28px;
+}
+.erp-auth-panel > p {
+  line-height: 1.6;
+}
+.erp-auth-panel .erp-form {
+  margin: 24px 0;
+}
+.erp-server-state {
+  padding: 16px;
+  margin-bottom: 16px;
+}
+.erp-admin-forms {
+  display: grid;
+  gap: 20px;
+}
+.erp-admin-forms .erp-panel {
+  padding: 24px;
+}
+
+.erp-preview-panel {
+  padding: 1rem;
+  margin-block: 1rem;
+}
+
+.erp-preview-queues {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 19rem), 1fr));
+  gap: 1rem;
+}
+
+.erp-preview-queues > .erp-panel {
+  margin: 0;
+}
+
+.erp-preview-panel > h2 {
+  margin: 0 0 0.75rem;
+  font-size: 1rem;
+}

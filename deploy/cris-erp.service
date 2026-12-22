@@ -1,0 +1,22 @@
+[Unit]
+Description=CRIS Manufacturing ERP
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=cris-erp
+Group=cris-erp
+WorkingDirectory=/opt/cris-erp/backend
+EnvironmentFile=/etc/cris-erp/runtime.env
+ExecStart=/opt/cris-erp/venv/bin/uvicorn app.production:app --host 127.0.0.1 --port 8000 --no-proxy-headers
+Restart=on-failure
+RestartSec=5
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+StateDirectory=cris-erp
+
+[Install]
+WantedBy=multi-user.target

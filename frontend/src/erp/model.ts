@@ -6,6 +6,9 @@ export const roles = [
   "Operator",
   "Fabricator",
   "QC",
+  "Production",
+  "Procurement",
+  "Fitter",
 ] as const;
 export type Role = (typeof roles)[number];
 export type Stage = Exclude<Role, "MD"> | "MD";
@@ -31,15 +34,24 @@ export const capabilities = [
   "export",
   "access",
   "reportIssue",
+  "holdApproval",
+  "viewWork",
+  "viewDrawing",
+  "reports",
+  "edit",
+  "profit",
+  "netProfit",
 ] as const;
 export type Capability = (typeof capabilities)[number];
 export interface Employee {
+  fitterEligible?: boolean;
   id: string;
   name: string;
   role: Role;
   initials: string;
   active?: boolean;
   title?: string;
+  operational?: boolean;
 }
 export const employees: Employee[] = [
   { id: "md", name: "Monish Kumar", role: "MD", initials: "MK" },
@@ -70,6 +82,9 @@ export const roleLabel = (role: Role) =>
     Operator: "Machine Operator",
     Fabricator: "Fabricator / Fitter",
     QC: "Quality Control",
+    Production: "Production Department",
+    Procurement: "Material Procurement",
+    Fitter: "Fitter",
   })[role];
 export interface Issue {
   id: string;
@@ -77,12 +92,17 @@ export interface Issue {
   actorId: string;
   at: string;
 }
+export type DrawingDecision = "Approved" | "Rejected" | "On Hold";
 export interface Attachment {
+  decision?: DrawingDecision | "Pending";
+  decisionHistory?: { decision: DrawingDecision; actorId: string; at: string }[];
   id: string;
   name: string;
   size: number;
   type: string;
   file?: File;
+  url?: string;
+  previewUrl?: string;
 }
 export interface Revision {
   id: string;
@@ -91,7 +111,7 @@ export interface Revision {
   note: string;
   submittedBy: string;
   at: string;
-  decision?: "Approved" | "Changes requested";
+  decision?: "Approved" | "Changes requested" | "On Hold";
   reviewNote?: string;
   reviewedBy?: string;
   reviewedAt?: string;
@@ -135,7 +155,28 @@ export interface Billing {
   actorId?: string;
   at?: string;
 }
+export interface FitterWork {
+  employeeId: string;
+  helpers: number;
+  elapsedSeconds?: number;
+  running?: boolean;
+  sampledAt?: number;
+  status: "Not Started" | "Active" | "Paused — Work Switched" | "Hold Approval Pending" | "On Hold — Approved" | "Hold Rejected" | "Completed";
+  sessions: { startedAt: string; endedAt?: string; reason?: string }[];
+  holdRequestedAt?: string;
+  completedAt?: string;
+}
+export interface Manufacturing {
+  phase: "Intake" | "Drawing" | "Review" | "Procurement approval" | "Procurement" | "Allocation" | "Fitting" | "Fitter completed" | "QC" | "Ready for Accounts" | "Invoice / DC" | "Closed";
+  productionId?: string;
+  procurementCompletedAt?: string;
+  fitter?: FitterWork;
+  closure?: { invoice: string; dc: string; dcDate: string; actorId: string; at: string };
+}
 export interface WorkOrder {
+  manufacturing?: Manufacturing;
+  recordId?: string;
+  version?: number;
   id: string;
   project: string;
   po: string;
@@ -164,6 +205,7 @@ export interface WorkOrder {
   };
 }
 export interface Event {
+  category?: string;
   id: string;
   actorId: string;
   orderId?: string;
@@ -172,6 +214,8 @@ export interface Event {
   at: string;
 }
 export interface State {
+  clientPreview?: boolean;
+  persistent?: boolean;
   employees: Employee[];
   userGrants: Record<string, Partial<Record<Capability, boolean>>>;
   handledRequests: string[];
@@ -261,6 +305,9 @@ type Mutation =
     };
 export type Action = (
   | Mutation
+  | { type: "returnDrawing"; actorId: string; id: string; revisionId: string }
+  | { type: "reviewFiles"; actorId: string; id: string; revisionId: string; decisions: { fileId: string; decision: DrawingDecision }[] }
+  | { type: "manufacturing"; actorId: string; id: string; command: ManufacturingCommand }
   | { type: "issue"; actorId: string; id: string; description: string }
   | { type: "createEmployee"; actorId: string; name: string; role: Role }
   | {
@@ -278,13 +325,32 @@ export type Action = (
       enabled: boolean | null;
     }
 ) & { requestId?: string };
+export type ManufacturingCommand =
+  | { kind: "allocate"; employeeId: string; helpers: number }
+  | { kind: "start" | "resume" | "requestHold" | "approveHold" | "rejectHold" | "complete" | "procured" | "qcReturn" }
+  | { kind: "close"; invoice: string; dc: string; dcDate: string }
+  | { kind: "edit"; project: string; due: string; priority: WorkOrder["priority"] };
+
+export function fitterTime(work: FitterWork, now = Date.now()) {
+  if (work.elapsedSeconds !== undefined)
+    return work.elapsedSeconds * 1000 + (work.running ? Math.max(0, now - (work.sampledAt ?? now)) : 0);
+  return work.sessions.reduce((total, session) =>
+    total + Math.max(0, (session.endedAt ? Date.parse(session.endedAt) : now) - Date.parse(session.startedAt)), 0);
+}
+
+export function timerLabel(ms: number) {
+  const seconds = Math.floor(ms / 1000);
+  return [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, seconds % 60]
+    .map((value) => String(value).padStart(2, "0")).join(":");
+}
+
 export const employee = (
   id: string,
   people: Employee[] = employees,
 ): Employee =>
   people.find((e) => e.id === id) ?? {
     id,
-    name: "Former demo employee",
+    name: "Former employee",
     role: "Operator",
     initials: "--",
     active: false,
@@ -297,8 +363,12 @@ export const can = (s: State, e: Employee, c: Capability) => {
     (e.role !== "MD" && ["access", "approve"].includes(c))
   )
     return false;
+  if (s.clientPreview && (c === "profit" || c === "netProfit"))
+    return s.userGrants[e.id]?.[c] ?? e.role === "MD";
+  if (s.clientPreview && ["viewWork", "viewDrawing"].includes(c))
+    return s.userGrants[e.id]?.[c] ?? (s.grants[e.role]?.includes(c) ?? false);
   if (e.role === "MD" && c === "access") return true;
-  return s.userGrants[e.id]?.[c] ?? s.grants[e.role].includes(c);
+  return s.userGrants[e.id]?.[c] ?? (s.grants[e.role]?.includes(c) ?? false);
 };
 export const activeAssignments = (o: WorkOrder) =>
   o.assignments.filter((a) => !a.endedAt);
@@ -307,19 +377,24 @@ export const isAssigned = (o: WorkOrder, e: Employee) =>
 export const stageFor = (o: WorkOrder, e: Employee): Stage =>
   activeAssignments(o).find((a) => a.employeeId === e.id)?.stage ?? o.stage;
 export const visibleOrders = (s: State, e: Employee) =>
-  e.active === false
+  e.active === false || (s.clientPreview && !can(s, e, "viewWork"))
     ? []
     : can(s, e, "allWork")
       ? s.orders
       : s.orders.filter(
           (o) =>
+            (s.clientPreview && e.role === "Production" && o.manufacturing?.productionId === e.id) ||
             o.createdBy === e.id ||
             o.assignments.some((a) => a.employeeId === e.id),
         );
 export const completed = (o: WorkOrder) =>
-  o.billingReady && o.billing.invoice === "Completed";
+  o.manufacturing ? o.manufacturing.phase === "Closed" : o.billingReady && o.billing.invoice === "Completed";
 export const workStatus = (o: WorkOrder) =>
-  completed(o)
+  o.manufacturing
+    ? o.manufacturing.phase === "Review" && currentRevision(o)?.decision === "On Hold"
+      ? "Drawing On Hold"
+      : o.manufacturing.phase === "Fitting" ? o.manufacturing.fitter?.status ?? "Fitting" : o.manufacturing.phase
+    : completed(o)
     ? "Completed"
     : o.billingReady
       ? "Invoice pending"
@@ -353,9 +428,23 @@ export const allowedDestinations = (
     !(isAssigned(o, e) || e.role === "MD")
   )
     return [];
+  if (s.persistent && !s.clientPreview && (!isAssigned(o, e) || o.stage !== e.role)) return [];
   if (e.role !== "MD" && stageFor(o, e) !== e.role) return [];
   const stage = stageFor(o, e),
     approved = currentRevision(o)?.decision === "Approved";
+  if (o.manufacturing) {
+    const phase = o.manufacturing.phase;
+    const paths: Partial<Record<Manufacturing["phase"], Stage[]>> = {
+      Intake: ["Designer"],
+      Drawing: s.persistent && !s.clientPreview ? [] : can(s, e, "drawings") ? ["MD"] : [],
+      Review: approved ? ["Production"] : [],
+      "Procurement approval": (s.persistent && !s.clientPreview || approved && can(s, e, "assign")) ? ["Procurement"] : [],
+      "Fitter completed": ["QC", "Accounts"],
+      "Ready for Accounts": ["Accounts"],
+    };
+    return (paths[phase] ?? []).filter((to) =>
+      s.employees.some((person) => person.role === to && person.active !== false));
+  }
   const paths: Partial<Record<Stage, Stage[]>> = {
     Accounts: o.billingReady ? [] : ["Designer", "MD"],
     Designer: ["MD"],
@@ -388,6 +477,13 @@ export const allowedReforwardDestinations = (
   o: WorkOrder,
   e: Employee,
 ): Stage[] => {
+  if (o.manufacturing) {
+    return can(s, e, "reforward") && !completed(o) &&
+      (e.role === "MD" || (o.ownerId === e.id && o.stage === e.role)) &&
+      o.manufacturing.phase !== "Fitting" &&
+      s.employees.some((person) => person.role === o.stage && person.id !== o.ownerId && person.active !== false)
+      ? [o.stage] : [];
+  }
   if (
     !can(s, e, "reforward") ||
     completed(o) ||
@@ -417,6 +513,12 @@ export const validBillingDate = (value: string) => {
     Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value
   );
 };
+export function suggestPreviewNumber(orders: WorkOrder[]) {
+  let number = 1001;
+  const existing = new Set(orders.map((order) => order.id.toUpperCase()));
+  while (existing.has(`WO-${number}`)) number++;
+  return `WO-${number}`;
+}
 export const suggestWorkOrderNumber = (orders: WorkOrder[]) =>
   `WO-${
     Math.max(
@@ -497,9 +599,10 @@ export function initialState(): State {
               files: [
                 {
                   id: `file-${i}`,
-                  name: `${id}_drawing_rev01.pdf`,
-                  size: 148000,
-                  type: "application/pdf",
+                  name: `${id}_CLIENT_PREVIEW.png`,
+                  size: 23572,
+                  type: "image/png",
+                  previewUrl: "/client-preview/sample-drawing.png",
                 },
               ],
               note: "Manufacturing drawing submitted for review.",
@@ -588,6 +691,9 @@ export function initialState(): State {
       Operator: ["hours", "forward", "reforward", "reportIssue"],
       Fabricator: ["forward", "reforward", "reportIssue"],
       QC: ["forward", "reforward", "reportIssue"],
+      Production: ["assign", "forward", "reforward", "hours", "holdApproval", "reportIssue", "reports"],
+      Procurement: ["forward", "reforward", "reportIssue"],
+      Fitter: ["hours", "reportIssue", "reforward"],
     },
     events: [
       {
@@ -619,8 +725,49 @@ export function initialState(): State {
     error: false,
   };
 }
+export const previewRoles = roles.filter((role) => !["Supervisor", "Operator", "Fabricator"].includes(role));
+
+export function clientPreviewState(): State {
+  const base = initialState();
+  const named = (id: string, name: string, role: Role): Employee => ({
+    id, name, role, initials: name.split(" ").map((word) => word[0]).join("").slice(-2),
+  });
+  const sample = base.orders.find((order) => order.stage === "Operator")!;
+  const fitter = { employeeId: "team-a", status: "Not Started" as const, helpers: 2, sessions: [] };
+  return {
+    ...base,
+    clientPreview: true,
+    employees: [
+      ...base.employees.filter((person) => previewRoles.includes(person.role)),
+      named("production", "Suresh Menon", "Production"),
+      named("procurement", "Kiran Raj", "Procurement"),
+      named("team-a", "Team A", "Fitter"),
+      named("team-b", "Team B", "Fitter"),
+      named("team-c", "Team C", "Fitter"),
+    ],
+    orders: [{
+      ...sample, id: "WO-1002", stage: "Fitter", ownerId: "team-a",
+      assignments: [{ id: "sample-fitter", stage: "Fitter", employeeId: "team-a", assignedBy: "production", at: snapshot }],
+      transfers: [], hours: [], issues: [],
+      manufacturing: { phase: "Fitting", productionId: "production", procurementCompletedAt: snapshot, fitter },
+    }],
+    events: [],
+    grants: {
+      ...base.grants,
+      Accounts: [...base.grants.Accounts, "edit", "viewWork", "viewDrawing"],
+      Designer: [...base.grants.Designer, "viewWork", "viewDrawing"],
+      Production: [...base.grants.Production, "viewWork", "viewDrawing"],
+      Procurement: [...base.grants.Procurement, "viewWork", "viewDrawing"],
+      Fitter: [...base.grants.Fitter, "viewWork", "viewDrawing"],
+      QC: [...base.grants.QC, "viewWork", "viewDrawing"],
+      MD: [...capabilities],
+    },
+  };
+}
+
 export function reducer(state: State, action: Action): State {
-  if (action.type === "reset") return initialState();
+  if (action.type === "reviewFiles" || action.type === "returnDrawing") return state;
+  if (action.type === "reset") return state.clientPreview ? clientPreviewState() : initialState();
   if (action.type === "clear") return { ...state, notice: "", error: false };
   if (action.requestId && state.handledRequests.includes(action.requestId))
     return state;
@@ -631,7 +778,8 @@ export function reducer(state: State, action: Action): State {
   if (!actor) return fail("Choose an active demo employee.");
   const at = new Date().toISOString(),
     uid = () => crypto.randomUUID();
-  const event = (title: string, detail: string, orderId?: string): Event => ({
+  const event = (title: string, detail: string, orderId?: string, category?: string): Event => ({
+    category,
     id: uid(),
     actorId: actor.id,
     orderId,
@@ -647,7 +795,15 @@ export function reducer(state: State, action: Action): State {
   ): State => ({
     ...state,
     orders,
-    events: [evt, ...state.events],
+    events: [state.clientPreview && !evt.category ? {
+      ...evt,
+      category: ({
+        create: "WORK ORDER", drawing: "DRAWING", saveDrawingDraft: "DRAWING", review: "DRAWING",
+        forward: "FORWARD / REFORWARD", reforward: "FORWARD / REFORWARD", hours: "LABOUR HOURS",
+        grant: "ADMIN / RBAC", userGrant: "ADMIN / RBAC", createEmployee: "ADMIN / RBAC", updateEmployee: "ADMIN / RBAC",
+        issue: actor.role === "QC" ? "QC" : "WORK ORDER",
+      } as Partial<Record<Action["type"], string>>)[action.type],
+    } : evt, ...state.events],
     notice,
     error: false,
     handledRequests: action.requestId
@@ -666,6 +822,8 @@ export function reducer(state: State, action: Action): State {
         "Only an Admin demo account can manage employees and permissions.",
       );
     if (action.type === "grant") {
+      if (state.clientPreview && ["profit", "netProfit"].includes(action.capability))
+        return fail("Grant financial viewing to individual employees.");
       if (
         action.role !== "MD" &&
         ["approve", "access"].includes(action.capability) &&
@@ -722,7 +880,7 @@ export function reducer(state: State, action: Action): State {
       );
     }
     if (action.type === "createEmployee") {
-      if (!action.name.trim() || !roles.includes(action.role))
+      if (!action.name.trim() || !(state.clientPreview ? previewRoles : roles).includes(action.role))
         return fail("Enter an employee name and choose a role.");
       const name = action.name.trim(),
         id = uid();
@@ -747,7 +905,12 @@ export function reducer(state: State, action: Action): State {
       );
     }
     const target = state.employees.find((e) => e.id === action.employeeId);
-    if (!target || !roles.includes(action.role))
+    if (state.clientPreview && target &&
+        (!action.active || action.role !== target.role) &&
+        state.orders.some((order) => order.manufacturing && !completed(order) &&
+          (order.ownerId === target.id || order.manufacturing.productionId === target.id)))
+      return fail("Finish or reassign this employee’s open work before changing their role or deactivating them.");
+    if (!target || !(state.clientPreview ? previewRoles : roles).includes(action.role))
       return fail("Choose an existing employee and valid role.");
     if (target.id === actor.id && (!action.active || action.role !== "MD"))
       return fail(
@@ -787,7 +950,7 @@ export function reducer(state: State, action: Action): State {
       return fail("Your demo account cannot create Work Orders.");
     const o = action.order,
       number =
-        o.workOrderNumber?.trim() ?? suggestWorkOrderNumber(state.orders);
+        o.workOrderNumber?.trim() ?? (state.clientPreview ? suggestPreviewNumber(state.orders) : suggestWorkOrderNumber(state.orders));
     if (!number || number.length > 80)
       return fail("Enter a Work Order number of up to 80 characters.");
     if (state.orders.some((e) => e.id.toLowerCase() === number.toLowerCase()))
@@ -817,6 +980,7 @@ export function reducer(state: State, action: Action): State {
     const order: WorkOrder = {
       ...o,
       id: number,
+      ...(state.clientPreview ? { manufacturing: { phase: "Intake" as const } } : {}),
       project: o.project.trim(),
       po: o.po.trim(),
       dc: o.dc.trim(),
@@ -843,7 +1007,7 @@ export function reducer(state: State, action: Action): State {
       [order, ...state.orders],
       event(
         "Work Order created",
-        "Ready for the Accountant to choose an MD or Designer recipient.",
+        state.clientPreview ? "Ready to forward to Designer." : "Ready for the Accountant to choose an MD or Designer recipient.",
         number,
       ),
       `${number} created. Choose Forward to select its first recipient.`,
@@ -860,6 +1024,7 @@ export function reducer(state: State, action: Action): State {
   if (!order) return fail("This Work Order is not available.");
   if (!visibleOrders(state, actor).some((o) => o.id === order.id))
     return fail("This Work Order is not in your demo workspace.");
+  if (order.manufacturing && completed(order)) return fail("This Work Order is closed.");
   const owns = isAssigned(order, actor),
     actorStage = stageFor(order, actor);
   let updated = { ...order };
@@ -881,6 +1046,7 @@ export function reducer(state: State, action: Action): State {
       stage: to,
       ownerId: recipientId,
       billingReady:
+        order.manufacturing ? to === "Accounts" && (order.manufacturing.phase === "Invoice / DC" || kind === "Forward") :
         kind === "Reforward"
           ? to === "Accounts" &&
             currentRevision(order)?.decision === "Approved" &&
@@ -911,7 +1077,7 @@ export function reducer(state: State, action: Action): State {
           action: kind,
           fromEmployeeId: affected?.employeeId,
           billingReadyBeforeTransfer: order.billingReady,
-          from: actorStage,
+          from: order.manufacturing ? order.stage : actorStage,
           to,
           actorId: actor.id,
           recipientId,
@@ -924,8 +1090,116 @@ export function reducer(state: State, action: Action): State {
       ],
     };
   };
-  if (action.type === "issue") {
-    if (!can(state, actor, "reportIssue") || !action.description.trim())
+  if (action.type === "manufacturing") {
+    const manufacturing = order.manufacturing;
+    if (!manufacturing) return fail("This action is available in Client Preview.");
+    const command = action.command;
+    const admin = actor.role === "MD";
+    const production = admin || (actor.role === "Production" && actor.id === manufacturing.productionId);
+    const work = manufacturing.fitter;
+    const next = { ...manufacturing };
+    let orders = state.orders;
+    const audit: Event[] = [];
+    const log = (category: string, title: string, detail = "", id = order.id) =>
+      audit.push(event(title, detail, id, category));
+    const stop = (fitter: FitterWork, status: FitterWork["status"], reason: string): FitterWork => ({
+      ...fitter, status, sessions: fitter.sessions.map((session) =>
+        session.endedAt ? session : { ...session, endedAt: at, reason }),
+    });
+    const returnToProduction = (phase: Manufacturing["phase"]) => {
+      const recipient = state.employees.find((person) =>
+        person.id === manufacturing.productionId && person.role === "Production" && person.active !== false);
+      if (!recipient) return false;
+      route("Production", recipient.id);
+      next.phase = phase;
+      return true;
+    };
+    if (command.kind === "edit") {
+      if (!can(state, actor, "edit") || !(owns || admin) || !["Intake", "Drawing"].includes(next.phase))
+        return fail("You cannot edit this Work Order at its current stage.");
+      if (!command.project.trim() || !command.due || !validBillingDate(command.due) || command.due < order.start)
+        return fail("Enter a project and a valid due date.");
+      updated = { ...updated, project: command.project.trim(), due: command.due, priority: command.priority };
+      log("WORK ORDER", "Work Order updated");
+    } else if (command.kind === "close") {
+      if (next.phase !== "Invoice / DC" || !(admin || (owns && actor.role === "Accounts")) || !can(state, actor, "billing"))
+        return fail("Only the assigned Accountant or an MD can close this Work Order after Production forwards it.");
+      const invoice = command.invoice.trim(), dc = command.dc.trim(), dcDate = dc ? command.dcDate.trim() : "";
+      if (!(invoice || dc) || invoice.length > 100 || dc.length > 100 || !validBillingDate(dcDate))
+        return fail("Enter an Invoice Number or DC Number and a valid DC Date where applicable.");
+      next.phase = "Closed";
+      next.closure = { invoice, dc, dcDate, actorId: actor.id, at };
+      updated.assignments = order.assignments.map((assignment) => assignment.endedAt ? assignment : { ...assignment, endedAt: at });
+      log("INVOICE / DC", "Details entered", [invoice && `Invoice ${invoice}`, dc && `DC ${dc}`, dcDate].filter(Boolean).join(" · "));
+      log("WORK ORDER", "Work Order closed");
+    } else if (command.kind === "allocate") {
+      const fitter = state.employees.find((person) =>
+        person.id === command.employeeId && person.role === "Fitter" && person.active !== false);
+      if (next.phase !== "Allocation" || !next.procurementCompletedAt || !production || !can(state, actor, "assign") ||
+          !fitter || !Number.isSafeInteger(command.helpers) || command.helpers < 0)
+        return fail("Complete procurement, select an active Fitter and enter a whole number of helpers.");
+      route("Fitter", fitter.id);
+      next.phase = "Fitting";
+      next.fitter = { employeeId: fitter.id, helpers: command.helpers, status: "Not Started", sessions: [] };
+      log("PRODUCTION", "Fitter allocated", `${fitter.name} · ${command.helpers} helpers`);
+    } else if (command.kind === "procured" || command.kind === "qcReturn") {
+      const procurement = command.kind === "procured";
+      if (next.phase !== (procurement ? "Procurement" : "QC") ||
+          !(admin || (owns && actor.role === (procurement ? "Procurement" : "QC"))) ||
+          !can(state, actor, "forward") || !returnToProduction(procurement ? "Allocation" : "Ready for Accounts"))
+        return fail("This Work Order cannot return to Production.");
+      if (procurement) next.procurementCompletedAt = at;
+      log(procurement ? "PROCUREMENT" : "QC", procurement ? "Procurement completed" : "Returned to Production");
+      log("PRODUCTION", procurement ? "Work Order received from Procurement" : "Received from QC");
+    } else {
+      if (next.phase !== "Fitting" || !work) return fail("This Work Order is not allocated to a Fitter.");
+      if (command.kind === "approveHold" || command.kind === "rejectHold") {
+        if (!production || !can(state, actor, "holdApproval") || work.status !== "Hold Approval Pending")
+          return fail("Only authorised Production or MD can decide a pending Hold.");
+        const approved = command.kind === "approveHold";
+        next.fitter = { ...work, status: approved ? "On Hold — Approved" : "Hold Rejected" };
+        log("HOLD", approved ? "Hold approved" : "Hold rejected");
+      } else {
+        if (!(admin || (actor.role === "Fitter" && actor.id === work.employeeId && owns)))
+          return fail("Only the assigned Fitter or MD can manage this timer.");
+        if (command.kind === "start" || command.kind === "resume") {
+          const starting = command.kind === "start";
+          if (starting ? work.status !== "Not Started" :
+              !["Paused — Work Switched", "On Hold — Approved", "Hold Rejected"].includes(work.status))
+            return fail("Use the available Start or Resume action for this Work Order.");
+          orders = state.orders.map((other) => {
+            const previous = other.manufacturing;
+            const previousWork = previous?.fitter;
+            if (!previous || !previousWork || other.id === order.id ||
+                previousWork.employeeId !== work.employeeId || previousWork.status !== "Active") return other;
+            const reason = "Automatic Work Order Switch";
+            log("FITTER TIMER", "Paused", `${reason} · to ${order.id}`, other.id);
+            log("FITTER TIMER", "Switched Work Order", `${other.id} → ${order.id}`);
+            return { ...other, manufacturing: { ...previous, fitter: stop(previousWork, "Paused — Work Switched", reason) } };
+          });
+          next.fitter = { ...work, status: "Active", sessions: [...work.sessions, { startedAt: at }] };
+          if (work.status === "On Hold — Approved") log("HOLD", "Hold resumed");
+          log("FITTER TIMER", starting ? "Started" : "Resumed");
+        } else if (command.kind === "requestHold") {
+          if (work.status !== "Active") return fail("Start or resume work before requesting a Hold.");
+          next.fitter = { ...stop(work, "Hold Approval Pending", "Manual Hold requested"), holdRequestedAt: at };
+          log("HOLD", "Hold requested");
+        } else {
+          if (work.status !== "Active" || !returnToProduction("Fitter completed"))
+            return fail("Resume active work before completing it. Its assigned Production employee must be available.");
+          next.fitter = { ...stop(work, "Completed", "Work completed"), completedAt: at };
+          log("FITTER TIMER", "Stopped on completion");
+          log("PRODUCTION", "Fitter work completed");
+        }
+      }
+    }
+    updated.manufacturing = next;
+    const last = audit.at(-1)!;
+    const result = success(orders.map((item) => item.id === order.id ? updated : item),
+      last, `${order.id}: ${last.title}.`);
+    return { ...result, events: [...audit.reverse(), ...state.events] };
+  } else if (action.type === "issue") {
+    if (!can(state, actor, "reportIssue") || (order.manufacturing && !(owns || actor.role === "MD" || order.manufacturing.productionId === actor.id)) || !action.description.trim())
       return fail("Enter a short issue description.");
     updated.issues = [
       ...order.issues,
@@ -942,6 +1216,7 @@ export function reducer(state: State, action: Action): State {
       !can(state, actor, "drawings") ||
       !(actor.role === "MD" || (owns && actor.role === "Designer")) ||
       !["Accounts", "Designer", "MD"].includes(actorStage) ||
+      (order.manufacturing && order.manufacturing.phase !== "Drawing") ||
       order.billingReady ||
       currentRevision(order)?.decision === "Approved"
     )
@@ -993,8 +1268,9 @@ export function reducer(state: State, action: Action): State {
       },
     ];
     route("MD", reviewer.id, "Drawing submitted for approval.");
+    if (order.manufacturing) updated.manufacturing = { ...order.manufacturing, phase: "Review" };
     evt = event(
-      "Drawing submitted",
+      order.manufacturing ? "Drawing forwarded" : "Drawing submitted",
       `Revision ${updated.revisions.length} sent to ${reviewer.name}.`,
       order.id,
     );
@@ -1006,23 +1282,23 @@ export function reducer(state: State, action: Action): State {
       order.stage !== "MD" ||
       !rev ||
       rev.id !== action.revisionId ||
-      rev.decision
+      (rev.decision && !(order.manufacturing && rev.decision === "On Hold" && action.approve))
     )
       return fail("Only an MD can review the current submitted drawing.");
-    if (!action.approve && !action.note.trim())
+    if (!order.manufacturing && !action.approve && !action.note.trim())
       return fail("Add a short note explaining the requested changes.");
     updated.revisions = order.revisions.map((r) =>
       r.id === rev.id
         ? {
             ...r,
-            decision: action.approve ? "Approved" : "Changes requested",
+            decision: action.approve ? "Approved" : order.manufacturing ? "On Hold" : "Changes requested",
             reviewNote: action.note.trim(),
             reviewedBy: actor.id,
             reviewedAt: at,
           }
         : r,
     );
-    if (!action.approve) {
+    if (!action.approve && !order.manufacturing) {
       const designer =
         state.employees.find(
           (e) => e.id === rev.submittedBy && e.active !== false,
@@ -1035,11 +1311,12 @@ export function reducer(state: State, action: Action): State {
       route(designer.role, designer.id, action.note);
     }
     evt = event(
-      action.approve ? "Drawing approved" : "Drawing changes requested",
-      action.note.trim() || "Ready for MD to forward to a Supervisor.",
+      action.approve ? "Drawing approved" : order.manufacturing ? "Drawing put on Hold" : "Drawing changes requested",
+      action.note.trim() || (order.manufacturing ? action.approve ? "Ready to forward to Production." : "Waiting for MD approval." : "Ready for MD to forward to a Supervisor."),
       order.id,
     );
   } else if (action.type === "assign") {
+    if (order.manufacturing) return fail("Use Allocate Fitter after procurement is complete.");
     const recipient = state.employees.find(
       (e) =>
         e.id === action.employeeId &&
@@ -1062,7 +1339,9 @@ export function reducer(state: State, action: Action): State {
   } else if (action.type === "hours") {
     if (
       !can(state, actor, "hours") ||
-      !["MD", "Supervisor", "Operator"].includes(actor.role)
+      (order.manufacturing
+        ? !(actor.role === "MD" || (actor.role === "Production" && order.manufacturing.productionId === actor.id) || (owns && actor.role === "Fitter"))
+        : !["MD", "Supervisor", "Operator"].includes(actor.role))
     )
       return fail("You do not have permission to record labour hours.");
     if (
@@ -1118,6 +1397,8 @@ export function reducer(state: State, action: Action): State {
         "Choose a permitted role and another active employee. MD approval is required before production.",
       );
     route(action.to, recipient.id, action.remarks, "Reforward");
+    if (order.manufacturing && action.to === "Production")
+      updated.manufacturing = { ...order.manufacturing, productionId: recipient.id };
     evt = event(
       "Work reforwarded",
       `${actor.name} → ${recipient.name} · ${roleLabel(action.to)}${action.remarks?.trim() ? ` · ${action.remarks.trim()}` : ""}`,
@@ -1137,6 +1418,7 @@ export function reducer(state: State, action: Action): State {
       return fail(
         "Choose a permitted role and active receiving employee. Production needs an MD-approved drawing.",
       );
+    if (order.manufacturing?.phase === "Drawing") return fail("Upload and forward the drawing from the Drawings section.");
     if (
       actorStage === "Designer" &&
       action.to === "MD" &&
@@ -1153,12 +1435,24 @@ export function reducer(state: State, action: Action): State {
         "Submit a revised drawing before sending it back for approval.",
       );
     route(action.to, recipient.id, action.remarks);
+    if (order.manufacturing) {
+      const phases: Partial<Record<Role, Manufacturing["phase"]>> = {
+        Designer: "Drawing", Production: "Procurement approval", Procurement: "Procurement",
+        QC: "QC", Accounts: "Invoice / DC",
+      };
+      updated.manufacturing = {
+        ...order.manufacturing,
+        phase: phases[action.to] ?? order.manufacturing.phase,
+        productionId: action.to === "Production" ? recipient.id : order.manufacturing.productionId,
+      };
+    }
     evt = event(
       "Work forwarded",
       `${roleLabel(actorStage)} → ${roleLabel(action.to)} · ${recipient.name}${action.remarks?.trim() ? ` · ${action.remarks.trim()}` : ""}`,
       order.id,
     );
   } else {
+    if (order.manufacturing) return fail("Use Save & Close Work Order to record final documents.");
     if (!can(state, actor, "billing") || !order.billingReady)
       return fail(
         "Billing is available after production forwards this Work Order to Accounts.",
@@ -1196,9 +1490,28 @@ export function reducer(state: State, action: Action): State {
       order.id,
     );
   }
-  return success(
+  const result = success(
     state.orders.map((o) => (o.id === order.id ? updated : o)),
     evt,
     `${order.id}: ${evt.title.toLowerCase()}.`,
   );
+  if (!order.manufacturing) return result;
+  if (action.type === "forward") {
+    const step: Partial<Record<Role, [string, string]>> = {
+      Production: ["PRODUCTION", "Work Order received"],
+      Procurement: ["PROCUREMENT", "Approved for Procurement"],
+      QC: ["PRODUCTION", "Forwarded to QC"],
+      Accounts: ["PRODUCTION", "Forwarded to Accounts"],
+    };
+    const detail = step[action.to];
+    if (detail) return { ...result, events: [
+      ...(action.to === "Procurement" ? [event("Assigned", evt.detail, order.id, "PROCUREMENT")] : []),
+      ...(action.to === "QC" ? [event("Received", evt.detail, order.id, "QC")] : []),
+      event(detail[1], evt.detail, order.id, detail[0]), ...result.events,
+    ] };
+  }
+  if (action.type === "drawing") return { ...result, events: [
+    event("Drawing uploaded", action.files.map((file) => file.name).join(", "), order.id, "DRAWING"), ...result.events,
+  ] };
+  return result;
 }

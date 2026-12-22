@@ -899,3 +899,94 @@ test("already-received Billing work can return from an earlier department even w
   assert(get(s, "WO-1042").billingReady);
   assert(!m.completed(get(s, "WO-1042")));
 });
+
+function runManufacturing(withQc) {
+  let state = m.clientPreviewState();
+  const id = "WO-1001";
+  const getOrder = () => get(state, id);
+  const apply = (action, expectedError = false) => {
+    state = m.reducer(state, action);
+    assert.equal(state.error, expectedError, state.notice);
+  };
+  const command = (actorId, kind, fields = {}, expectedError = false, orderId = id) =>
+    apply({ type: "manufacturing", actorId, id: orderId, command: { kind, ...fields } }, expectedError);
+  const forward = (actorId, to, recipientId, expectedError = false) =>
+    apply({ type: "forward", actorId, id, to, recipientId }, expectedError);
+  apply({ type: "create", actorId: "accounts", order: base });
+  assert.equal(getOrder().id, id);
+  forward("accounts", "MD", "md", true);
+  forward("accounts", "Designer", "designer");
+  apply({ type: "drawing", id, actorId: "designer", files: [file], note: "", recipientId: "md" });
+  const revisionId = m.currentRevision(getOrder()).id;
+  apply({ type: "review", id, actorId: "md", revisionId, approve: false, note: "" });
+  assert.equal(m.currentRevision(getOrder()).decision, "On Hold");
+  forward("md", "Production", "production", true);
+  apply({ type: "review", id, actorId: "md", revisionId, approve: true, note: "" });
+  forward("md", "Production", "production");
+  command("production", "allocate", { employeeId: "team-a", helpers: 2 }, true);
+  forward("production", "Procurement", "procurement");
+  command("procurement", "procured");
+  assert.equal(getOrder().ownerId, "production");
+  command("production", "allocate", { employeeId: "team-a", helpers: 2 });
+  assert.equal(getOrder().manufacturing.fitter.status, "Not Started");
+  assert.equal(m.fitterTime(getOrder().manufacturing.fitter), 0);
+  command("team-b", "start", {}, true);
+  command("team-a", "start");
+  const first = getOrder().manufacturing.fitter.sessions[0];
+  command("team-a", "start", {}, false, "WO-1002");
+  const paused = getOrder().manufacturing.fitter;
+  assert.equal(paused.status, "Paused — Work Switched");
+  assert.equal(paused.sessions[0].reason, "Automatic Work Order Switch");
+  assert.equal(paused.sessions[0].startedAt, first.startedAt);
+  assert.equal(m.fitterTime(paused, Date.now() + 100000), Date.parse(paused.sessions[0].endedAt) - Date.parse(first.startedAt));
+  command("team-a", "resume");
+  assert.equal(get(state, "WO-1002").manufacturing.fitter.status, "Paused — Work Switched");
+  assert.equal(getOrder().manufacturing.fitter.sessions.length, 2);
+  command("team-a", "requestHold");
+  assert.equal(getOrder().manufacturing.fitter.status, "Hold Approval Pending");
+  command("team-a", "resume", {}, true);
+  command("accounts", "approveHold", {}, true);
+  command("production", "rejectHold");
+  assert.equal(getOrder().manufacturing.fitter.status, "Hold Rejected");
+  assert.ok(getOrder().manufacturing.fitter.sessions.every((session) => session.endedAt));
+  command("team-a", "resume");
+  command("team-a", "requestHold");
+  command("md", "approveHold");
+  command("team-a", "start", {}, true);
+  command("team-a", "resume");
+  assert.equal(state.orders.filter((o) => o.manufacturing.fitter?.status === "Active").length, 1);
+  apply({ type: "hours", id, actorId: "team-a", person: "Helper A", date: "2026-11-20", hours: 3 });
+  assert.equal(m.totalHours(getOrder()), 3);
+  forward("team-a", "Accounts", "accounts", true);
+  command("team-a", "complete");
+  assert.equal(getOrder().ownerId, "production");
+  if (withQc) {
+    forward("production", "QC", "qc");
+    forward("qc", "Accounts", "accounts", true);
+    command("qc", "qcReturn");
+    assert.equal(getOrder().ownerId, "production");
+  }
+  forward("production", "Accounts", "accounts");
+  command("accounts", "close", { invoice: "", dc: "", dcDate: "" }, true);
+  command("accounts", "close", { invoice: withQc ? "" : "INV-101", dc: withQc ? "DC-201" : "", dcDate: "2026-11-20" });
+  assert.equal(getOrder().manufacturing.closure.actorId, "accounts");
+  assert.equal(m.completed(getOrder()), true);
+  forward("accounts", "Designer", "designer", true);
+  assert.ok(state.events.every((event) => event.category));
+  assert.ok(state.events.some((event) => event.category === "HOLD" && event.title === "Hold resumed"));
+  assert.ok(state.events.some((event) => event.category === "WORK ORDER" && event.title === "Work Order closed"));
+}
+test("client preview manufacturing flow closes after optional QC returns to Production", () => runManufacturing(true));
+test("client preview manufacturing flow also closes directly from Production", () => runManufacturing(false));
+test("client preview finance viewing is individually granted and defaults to MD", () => {
+  let state = m.clientPreviewState();
+  const accounts = m.employee("accounts", state.employees);
+  const md = m.employee("md", state.employees);
+  assert.equal(m.can(state, md, "profit"), true);
+  assert.equal(m.can(state, accounts, "profit"), false);
+  state = m.reducer(state, { type: "grant", actorId: "md", role: "Accounts", capability: "profit", enabled: true });
+  assert.equal(state.error, true);
+  state = m.reducer(state, { type: "userGrant", actorId: "md", employeeId: "accounts", capability: "profit", enabled: true });
+  assert.equal(m.can(state, accounts, "profit"), true);
+  assert.equal(m.can(state, accounts, "netProfit"), false);
+});

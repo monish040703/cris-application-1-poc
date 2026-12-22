@@ -1,3 +1,5 @@
+import { ManufacturingActions, ProductionHandoffs } from "./Manufacturing";
+import { authClient } from "../authClient";
 import { useEffect, useRef, useState } from "react";
 import { BillingInputs } from "./BillingInputs";
 import type { Dispatch, FormEvent } from "react";
@@ -21,6 +23,7 @@ import {
   workStatus,
   shortTime,
   suggestWorkOrderNumber,
+  suggestPreviewNumber,
   totalHours,
   validFile,
 } from "./model";
@@ -28,6 +31,7 @@ import type {
   Action,
   Attachment,
   Billing,
+  DrawingDecision,
   Employee,
   State,
   WorkOrder,
@@ -40,7 +44,15 @@ import {
   ConfirmDialog,
   WorkflowProgress,
 } from "./ui";
+function localDate(offset = 0) {
+  const now = new Date();
+  now.setDate(now.getDate() + offset);
+  return [now.getFullYear(), String(now.getMonth() + 1).padStart(2, "0"),
+    String(now.getDate()).padStart(2, "0")].join("-");
+}
+
 function FilePreview({ file }: { file: Attachment }) {
+  const [requested, setRequested] = useState(false);
   const [previewState, setPreviewState] = useState<
     "loading" | "ready" | "failed"
   >("loading");
@@ -51,41 +63,86 @@ function FilePreview({ file }: { file: Attachment }) {
     file.type.startsWith("image/") || /\.(png|jpe?g)$/i.test(file.name);
   const isPdf = file.type === "application/pdf" || /\.pdf$/i.test(file.name);
   useEffect(() => {
-    if (!file.file) return;
-    const url = URL.createObjectURL(file.file);
-    if (anchor.current) anchor.current.href = url;
-    if (image.current) image.current.src = url;
-    if (pdf.current) pdf.current.src = url;
-    return () => URL.revokeObjectURL(url);
-  }, [file.file]);
+    let disposed = false;
+    let url: string | undefined;
+    const show = (blob: Blob) => {
+      if (disposed) return;
+      url = URL.createObjectURL(blob);
+      if (anchor.current) anchor.current.href = url;
+      if (image.current) image.current.src = url;
+      if (pdf.current) pdf.current.src = url;
+    };
+    if (file.file) show(file.file);
+    else if (file.url && requested)
+      void authClient
+        .download(file.url)
+        .then(show)
+        .catch(() => {
+          if (!disposed) setPreviewState("failed");
+        });
+    else if (file.previewUrl === "/client-preview/sample-drawing.png")
+      void fetch(file.previewUrl, { credentials: "omit" })
+        .then((response) => {
+          if (!response.ok) throw new Error("Sample drawing unavailable");
+          return response.blob();
+        })
+        .then(show)
+        .catch(() => {
+          if (!disposed) setPreviewState("failed");
+        });
+    return () => {
+      disposed = true;
+      if (url) URL.revokeObjectURL(url);
+    };
+  }, [file.file, file.url, file.previewUrl, requested]);
+  if (file.url && !requested) return (
+    <div className="erp-attachment">
+      <span>{file.name}</span>
+      <button type="button" className="erp-btn secondary" onClick={() => setRequested(true)}>
+        View or download
+      </button>
+    </div>
+  );
   return (
     <div className="erp-attachment">
       <Icon name="file" />
       <div>
         <strong>{file.name}</strong>
         <small>
-          {file.file
-            ? `${(file.size / 1024).toFixed(1)} KB · browser memory only`
-            : "Fictional sample · no source file attached"}
+          {file.previewUrl
+            ? "Fictional sample drawing · not for production"
+            : file.url
+              ? `${(file.size / 1024).toFixed(1)} KB · private server file`
+              : file.file
+                ? `${(file.size / 1024).toFixed(1)} KB · browser memory only`
+                : "Fictional sample · no source file attached"}
         </small>
-        {file.file && (
+        {(file.file || file.url || file.previewUrl) && (
           <a ref={anchor} download={file.name}>
-            Download selected file
+            {file.previewUrl
+              ? "Download sample drawing"
+              : file.url
+                ? "Download original file"
+                : "Download selected file"}
           </a>
         )}
       </div>
-      {file.file && (isImage || isPdf) && previewState === "loading" && (
-        <p className="erp-field-note" role="status">
-          Loading drawing preview...
-        </p>
-      )}
-      {file.file && (isImage || isPdf) && previewState === "failed" && (
-        <p className="erp-field-note">
-          The preview could not load. Download the original file above to view
-          it.
-        </p>
-      )}
-      {file.file && isImage && (
+      {(file.file || file.url || file.previewUrl) &&
+        (isImage || isPdf) &&
+        previewState === "loading" && (
+          <p className="erp-field-note" role="status">
+            Loading drawing preview...
+          </p>
+        )}
+      {(file.file || file.url || file.previewUrl) &&
+        (isImage || isPdf) &&
+        previewState === "failed" && (
+          <p className="erp-field-note">
+            The preview could not load. Download the original file above to view
+            it.
+          </p>
+        )}
+      {(file.file || file.url || file.previewUrl) && isImage && (
         <img
           ref={image}
           alt={`Preview of ${file.name}`}
@@ -94,7 +151,7 @@ function FilePreview({ file }: { file: Attachment }) {
           style={previewState === "failed" ? { display: "none" } : undefined}
         />
       )}
-      {file.file && isPdf && (
+      {(file.file || file.url || file.previewUrl) && isPdf && (
         <iframe
           className="erp-pdf-preview"
           ref={pdf}
@@ -103,7 +160,7 @@ function FilePreview({ file }: { file: Attachment }) {
           onError={() => setPreviewState("failed")}
         />
       )}
-      {file.file && !isImage && !isPdf && (
+      {(file.file || file.url || file.previewUrl) && !isImage && !isPdf && (
         <p className="erp-field-note">
           This CAD format has no browser preview. Download the original file
           above to open it in your CAD software.
@@ -123,10 +180,11 @@ export function CreateOrder({
   dispatch: Dispatch<Action>;
   onClose: () => void;
 }) {
-  const [adding, setAdding] = useState(false),
-    [project, setProject] = useState(state.projects[0]);
+  const [adding, setAdding] = useState(state.projects.length === 0),
+    [project, setProject] = useState(state.projects[0] ?? "");
+  const [autoNumber, setAutoNumber] = useState(true);
   const [number, setNumber] = useState(() =>
-    suggestWorkOrderNumber(state.orders),
+    (state.clientPreview ? suggestPreviewNumber : suggestWorkOrderNumber)(state.orders),
   );
   const [customType, setCustomType] = useState(false),
     [customUnit, setCustomUnit] = useState(false);
@@ -151,6 +209,7 @@ export function CreateOrder({
       unit = String(f.get("unit") ?? "").trim();
     if (!number.trim()) next.number = "Enter a Work Order number.";
     else if (
+      (!state.persistent || !autoNumber) &&
       state.orders.some(
         (o) => o.id.toLowerCase() === number.trim().toLowerCase(),
       )
@@ -173,7 +232,7 @@ export function CreateOrder({
       actorId: actor.id,
       requestId: crypto.randomUUID(),
       order: {
-        workOrderNumber: number,
+        workOrderNumber: state.persistent && !state.clientPreview && autoNumber ? undefined : number,
         project,
         po,
         dc,
@@ -208,17 +267,27 @@ export function CreateOrder({
               required
               maxLength={80}
               value={number}
-              onChange={(e) => setNumber(e.target.value)}
+              onChange={(e) => {
+                setNumber(e.target.value);
+                setAutoNumber(false);
+              }}
             />
             <button
               type="button"
               className="erp-btn secondary"
-              onClick={() => setNumber(suggestWorkOrderNumber(state.orders))}
+              onClick={() => {
+                setNumber((state.clientPreview ? suggestPreviewNumber : suggestWorkOrderNumber)(state.orders));
+                setAutoNumber(true);
+              }}
             >
               Use next suggestion
             </button>
           </div>
-          <small>You can change the suggested number.</small>
+          <small>
+            {state.persistent && autoNumber
+              ? "The server assigns the next unique number when saved. Edit to use a manual number."
+              : "You can change the suggested number."}
+          </small>
           {fieldError("number")}
         </label>
         <label>
@@ -353,7 +422,7 @@ export function CreateOrder({
             aria-label="Start date"
             type="date"
             name="start"
-            defaultValue="2026-11-02"
+            defaultValue={state.persistent && !state.clientPreview ? localDate() : "2026-11-02"}
             required
           />
         </label>
@@ -363,7 +432,7 @@ export function CreateOrder({
             aria-label="Due date"
             type="date"
             name="due"
-            defaultValue="2026-11-09"
+            defaultValue={state.persistent && !state.clientPreview ? localDate(7) : "2026-11-09"}
             aria-invalid={!!errors.due}
           />
           {fieldError("due")}
@@ -408,12 +477,14 @@ export function OrderWorkspace({
   onClose,
   onForward,
   onReforward,
+  onEdit,
   onIssue,
   initialTab = "Overview",
 }: {
   order: WorkOrder;
   onForward: () => void;
   onReforward: () => void;
+  onEdit?: () => void;
   onIssue: () => void;
   initialTab?: string;
   state: State;
@@ -428,8 +499,13 @@ export function OrderWorkspace({
     order.drawingDraft?.files ?? [],
   );
   const [fileError, setFileError] = useState("");
+  const [decisions, setDecisions] = useState<Record<string, DrawingDecision | "">>({});
   const [note, setNote] = useState(order.drawingDraft?.note ?? "");
-  const [recipient, setRecipient] = useState("operator-a");
+  const [recipient, setRecipient] = useState(
+    () =>
+      state.employees.find((e) => e.role === "Operator" && e.active !== false)
+        ?.id ?? "",
+  );
   const [billing, setBilling] = useState<Billing>(order.billing);
   const rev = currentRevision(order);
   const owns = isAssigned(order, actor);
@@ -469,27 +545,33 @@ export function OrderWorkspace({
     });
     form.reset();
   }
+  const connected = state.persistent && !state.clientPreview;
   const drawAction =
     can(state, actor, "drawings") &&
-    ((owns && actor.role === "Designer") || actor.role === "MD") &&
+    ((owns && actor.role === "Designer") || !connected && actor.role === "MD") &&
     ["Accounts", "MD", "Designer"].includes(stageFor(order, actor)) &&
     !order.billingReady &&
-    (!rev || rev.decision === "Changes requested");
+    (!order.manufacturing || order.manufacturing.phase === "Drawing") &&
+    (connected || !rev || rev.decision === "Changes requested");
   const canReview =
-    actor.role === "MD" &&
+    actor.role === "MD" && (!connected || owns) &&
     can(state, actor, "approve") &&
     order.stage === "MD" &&
     rev &&
-    !rev.decision;
+    (connected || !rev.decision || Boolean(order.manufacturing && rev.decision === "On Hold"));
   const canAssign =
     can(state, actor, "assign") &&
     ((stageFor(order, actor) === "Supervisor" && owns) ||
       (actor.role === "MD" && order.stage === "Supervisor")) &&
     rev?.decision === "Approved";
   const canForward = allowedDestinations(state, order, actor).length > 0;
+  const productionHandoff = Boolean(order.manufacturing && actor.role === "Production");
   const canHours =
     can(state, actor, "hours") &&
-    ["MD", "Supervisor", "Operator"].includes(actor.role);
+    (order.manufacturing
+      ? !completed(order) && ((!connected && (actor.role === "MD" || actor.role === "Production")) || actor.role === "Fitter" && owns)
+      : ["MD", "Supervisor", "Operator"].includes(actor.role));
+  const canViewDrawing = !order.manufacturing || can(state, actor, "viewDrawing");
   return (
     <Modal
       title={order.id}
@@ -521,13 +603,14 @@ export function OrderWorkspace({
           </p>
         </div>
         <div>
-          {canForward && (
+          {productionHandoff && <ProductionHandoffs state={state} actor={actor} order={order} dispatch={dispatch} />}
+          {canForward && !productionHandoff && (
             <button className="erp-btn primary" onClick={onForward}>
               <Icon name="arrow" size={18} />
-              Forward
+              {order.manufacturing?.phase === "Procurement approval" ? "Approve for Material Procurement" : "Forward"}
             </button>
           )}
-          {owns && (
+          {!connected && (owns || order.manufacturing && actor.role === "MD") && !completed(order) && (
             <button
               className="erp-btn secondary"
               onClick={onReforward}
@@ -546,7 +629,7 @@ export function OrderWorkspace({
               Reforward
             </button>
           )}
-          {can(state, actor, "reportIssue") && (
+          {!completed(order) && can(state, actor, "reportIssue") && (!connected || owns && order.stage === "QC") && (
             <button className="erp-btn secondary" onClick={onIssue}>
               <Icon name="file" size={18} />
               Report Issue
@@ -577,7 +660,7 @@ export function OrderWorkspace({
         </div>
       </div>
       <div className="erp-tabs" role="tablist" aria-label="Work Order sections">
-        {["Overview", "Drawings", "Labour hours", "History"].map((t) => (
+        {["Overview", "Drawings", "Labour hours", "History"].filter((section) => section !== "Drawings" || canViewDrawing).map((t) => (
           <button
             key={t}
             role="tab"
@@ -598,10 +681,15 @@ export function OrderWorkspace({
           {state.notice}
         </div>
       )}
+      {onEdit && (
+        <button className="erp-btn secondary" onClick={onEdit}>
+          Edit Work Order
+        </button>
+      )}
       {tab === "Overview" && (
         <>
-          <WorkflowProgress order={order} />
-          {rev?.decision === "Approved" && (
+          {order.manufacturing ? <ManufacturingActions state={state} actor={actor} order={order} dispatch={dispatch} /> : <WorkflowProgress order={order} />}
+          {canViewDrawing && rev?.decision === "Approved" && (
             <section className="erp-approved-drawing">
               <div className="erp-section-heading">
                 <div>
@@ -727,7 +815,7 @@ export function OrderWorkspace({
               </form>
             </section>
           )}
-          {canForward && (
+          {canForward && !productionHandoff && (
             <section className="erp-action-panel">
               <h4>Ready for the next handoff?</h4>
               <p>
@@ -740,7 +828,7 @@ export function OrderWorkspace({
               </button>
             </section>
           )}
-          {order.billingReady && (
+          {order.billingReady && !order.manufacturing && (
             <section className="erp-action-panel">
               <h4>Billing / DC status</h4>
               <p>A DC reference does not mean an invoice has been completed.</p>
@@ -883,19 +971,21 @@ export function OrderWorkspace({
               )}
             </section>
           )}
-          {!canAssign && !canForward && !order.billingReady && (
+          {!canAssign && !canForward && !order.billingReady && (!order.manufacturing || drawAction || canReview) && (
             <div className="erp-info-note">
               <Icon name="shield" size={17} />
               <p>
                 {drawAction || canReview
                   ? "Open the Drawings tab to take the next action."
-                  : "Actions appear for the employee responsible for this stage, with the relevant demo capability."}
+                  : state.persistent
+                    ? "Actions depend on your server permissions and assigned task."
+                    : "Actions appear for the employee responsible for this stage, with the relevant demo capability."}
               </p>
             </div>
           )}
         </>
       )}
-      {tab === "Drawings" && (
+      {tab === "Drawings" && canViewDrawing && (
         <>
           <div className="erp-section-heading">
             <div>
@@ -929,7 +1019,27 @@ export function OrderWorkspace({
               </p>
               {r.note && <p>{r.note}</p>}
               {r.files.map((f) => (
-                <FilePreview key={f.id} file={f} />
+                <div key={f.id}>
+                  <FilePreview file={f} />
+                  {connected && f.decision && <p>{f.decision}</p>}
+                  {connected && canReview && r.id === rev.id && (
+                    <label>
+                      Decision for {f.name}
+                      <select value={decisions[f.id] ?? ""} onChange={event => {
+                        const decision = event.target.value as DrawingDecision | "";
+                        setDecisions(previous => ({ ...previous, [f.id]: decision }));
+                      }}>
+                        <option value="">Keep current decision</option>
+                        <option>Approved</option><option>Rejected</option><option>On Hold</option>
+                      </select>
+                    </label>
+                  )}
+                  {connected && Boolean(f.decisionHistory?.length) && <details>
+                    <summary>Decision history</summary>
+                    {f.decisionHistory?.map((entry, index) =>
+                      <p key={index}>{entry.decision} · {employee(entry.actorId).name} · {shortTime(entry.at)}</p>)}
+                  </details>}
+                </div>
               ))}
               {r.decision && (
                 <div className="erp-review-note">
@@ -960,7 +1070,7 @@ export function OrderWorkspace({
                     files,
                     note,
                     recipientId: String(
-                      new FormData(e.currentTarget).get("reviewer") ?? "md",
+                      new FormData(e.currentTarget).get("reviewer") ?? "",
                     ),
                   });
                 }}
@@ -989,7 +1099,7 @@ export function OrderWorkspace({
                     Drop drawings, choose files or paste an image here
                   </strong>
                   <p>
-                    CAD drawings, documents and images · browser memory only
+                    CAD drawings, documents and images{!connected && " · browser memory only"}
                   </p>
                   <div className="erp-format-badges">
                     {fileFormatLabels.map((format) => (
@@ -1049,6 +1159,7 @@ export function OrderWorkspace({
                   </select>
                 </label>
                 <div className="full erp-form-actions">
+                  {!connected && (
                   <button
                     type="button"
                     className="erp-btn secondary"
@@ -1065,6 +1176,7 @@ export function OrderWorkspace({
                   >
                     Save revisions
                   </button>
+                  )}
                   <button
                     className="erp-btn primary"
                     aria-label="Submit to MD"
@@ -1077,10 +1189,28 @@ export function OrderWorkspace({
               </form>
             </section>
           )}
-          {canReview && (
+          {canReview && connected && (
+            <div className="erp-form-actions">
+            <button type="button" className="erp-btn primary"
+              disabled={!rev.files.some(file => Boolean(decisions[file.id]))}
+              onClick={() => submit({
+                type: "reviewFiles", id: order.id, actorId: actor.id, revisionId: rev.id,
+                decisions: rev.files.flatMap(file => {
+                  const decision = decisions[file.id];
+                  return decision ? [{ fileId: file.id, decision }] : [];
+                }),
+              })}>
+              Save file decisions
+            </button>
+            <button type="button" className="erp-btn secondary" onClick={() => submit({
+              type: "returnDrawing", id: order.id, actorId: actor.id, revisionId: rev.id,
+            })}>Return to Designer</button>
+            </div>
+          )}
+          {canReview && !connected && (
             <section className="erp-action-panel">
               <h4>MD drawing review</h4>
-              <label className="erp-label">
+              {!order.manufacturing && <label className="erp-label">
                 Review note
                 <textarea
                   value={note}
@@ -1088,11 +1218,11 @@ export function OrderWorkspace({
                   placeholder="Required when requesting changes"
                   rows={3}
                 />
-              </label>
+              </label>}
               <div className="erp-form-actions">
                 <button
                   className="erp-btn secondary"
-                  disabled={!note.trim()}
+                  disabled={order.manufacturing ? rev.decision === "On Hold" : !note.trim()}
                   onClick={() =>
                     submit({
                       type: "review",
@@ -1104,7 +1234,7 @@ export function OrderWorkspace({
                     })
                   }
                 >
-                  Request changes
+                  {order.manufacturing ? "On Hold" : "Request changes"}
                 </button>
                 <button
                   className="erp-btn primary"
@@ -1129,7 +1259,7 @@ export function OrderWorkspace({
       )}
       {(tab === "Labour hours" ||
         (tab === "Overview" &&
-          ["Supervisor", "Operator"].includes(actor.role))) && (
+          ["Supervisor", "Operator", "Fitter"].includes(actor.role))) && (
         <>
           <div className="erp-section-heading">
             <div>
@@ -1164,7 +1294,7 @@ export function OrderWorkspace({
                 <input
                   type="date"
                   name="date"
-                  defaultValue="2026-11-02"
+                  defaultValue={state.persistent && !state.clientPreview ? localDate() : "2026-11-02"}
                   required
                 />
               </label>

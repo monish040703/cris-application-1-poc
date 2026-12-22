@@ -1,0 +1,19 @@
+{
+  "host": "127.0.0.1",
+  "port": 5432,
+  "database": "cris_erp_production",
+  "migrator": "cris_erp_migrator",
+  "owner": "REPLACE_OWNER",
+  "oid": 0,
+  "marker": "REPLACE_MARKER",
+  "change_ticket": "REPLACE_TICKET",
+  "target_revision": "0008_employee_usernames",
+  "provisioning_approved": false,
+  "backup_verified": false,
+  "first_admin_approved": false,
+  "first_admin_ticket": "REPLACE_FIRST_ADMIN_TICKET",
+  "provisioner": "cris_erp_provisioner",
+  "backup_path": "C:\\ProgramData\\CRIS\\protected-backup\\pre-migration.dump",
+  "backup_sha256": "REPLACE_SHA256",
+  "pg_restore_path": "C:\\Program Files\\PostgreSQL\\17\\bin\\pg_restore.exe"
+}

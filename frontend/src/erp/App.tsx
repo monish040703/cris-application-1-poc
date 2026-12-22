@@ -1,3 +1,6 @@
+import { ManufacturingBoard } from "./Manufacturing";
+import type { ConnectedMode } from "../ConnectedWorkspace";
+import { isConnectedOrderEditable } from "../connectedWorkflow";
 import { useReducer, useState } from "react";
 import type {
   Action,
@@ -20,6 +23,7 @@ import {
   dateLabel,
   employee as lookupEmployee,
   employees as seedEmployees,
+  clientPreviewState,
   initialState,
   reducer,
   roles,
@@ -107,6 +111,9 @@ const roleCopy: Record<Employee["role"], [string, string, string]> = {
     "Receive from Operator, then forward through QC or directly to Accounts.",
     "Open received work",
   ],
+  Production: ["Production Department", "Manage procurement, fitter allocation, Holds and final handoffs.", " Open Production"],
+  Procurement: ["Material Procurement", "Complete assigned procurement and return it to Production.", "Open procurement"],
+  Fitter: ["Fitter dashboard", "Open your assigned Work Orders, track active time and log labour hours.", "Open work"],
   QC: [
     "A clear handoff to Accounts.",
     "View work received from Fabricator and forward it to Accounts.",
@@ -231,7 +238,7 @@ function Activity({
     return (
       <Empty
         title="No activity yet"
-        detail="Your task updates, issues and forwarding history will appear here as you use the demo."
+        detail="Your task updates, issues and forwarding history will appear here as work progresses."
       />
     );
   return (
@@ -242,7 +249,7 @@ function Activity({
             {employee(e.actorId).initials}
           </span>
           <div>
-            <strong>{e.title}</strong>
+            <strong>{e.category ? `${e.category} · ` : ""}{e.title}</strong>
             <p>
               {e.orderId && (
                 <button onClick={() => onOpen(e.orderId!)}>{e.orderId}</button>
@@ -336,9 +343,30 @@ const capabilityLabels: Record<Capability, string> = {
   export: "CSV / Excel",
   access: "Manage access",
   reportIssue: "Report issues",
+  holdApproval: "Decide Holds",
+  viewWork: "View assigned work",
+  viewDrawing: "View drawings",
+  reports: "View reports",
+  edit: "Edit work",
+  profit: "View Profit",
+  netProfit: "View Net Profit",
 };
-export default function ErpApp() {
-  const [state, reduce] = useReducer(reducer, undefined, initialState);
+type PreviewMode = {
+  state: State;
+  actorId: string;
+  action: (action: Action) => void;
+  signOut: () => void;
+};
+
+export default function ErpApp({
+  remote, preview, previousDemo = false,
+}: { remote?: ConnectedMode; preview?: PreviewMode; previousDemo?: boolean } = {}) {
+  const [localState, reduce] = useReducer(reducer, undefined, () =>
+    remote?.state ?? preview?.state ?? (previousDemo ? initialState() : clientPreviewState()),
+  );
+  const state = remote?.state ?? preview?.state ?? localState;
+  const apply = (action: Action) =>
+    remote ? remote.action(action) : preview ? preview.action(action) : reduce(action);
   const [confirmation, setConfirmation] = useState<{
     action: Action;
     title: string;
@@ -367,25 +395,33 @@ export default function ErpApp() {
               ? "Confirm drawing decision?"
               : action.type === "assign"
                 ? "Assign this Operator?"
-                : "Confirm demo account change?",
+                : remote
+                  ? "Confirm access change?"
+                  : "Confirm demo account change?",
         description:
           action.type === "billing" && action.billing.invoice === "Completed"
             ? "The invoice will be marked completed and this Work Order will move to Completed Work Orders."
             : action.type === "review"
               ? "Your decision and note will be saved in the drawing history."
-              : "This updates the frontend demo immediately. It does not change real accounts or backend permissions.",
+              : remote
+                ? "This change is checked and saved by the server."
+                : "This updates the frontend demo immediately. It does not change real accounts or backend permissions.",
       });
-    } else reduce(action);
+    } else apply(action);
   };
   const employees = state.employees.filter((e) => e.active !== false);
   const employee = (id: string) => lookupEmployee(id, state.employees);
   const [employeeId, setEmployeeId] = useState("md");
   const actor =
-    employees.find((e) => e.id === employeeId) ??
+    employees.find((e) => e.id === (remote?.actorId ?? preview?.actorId ?? employeeId)) ??
     employees.find((e) => e.role === "MD") ??
     employees[0];
   const [page, setPage] = useState<Page>("Dashboard");
   const [search, setSearch] = useState("");
+  const [auditCategory, setAuditCategory] = useState("");
+  const [dashboardEmployee, setDashboardEmployee] = useState("");
+  const dashboardActor = state.employees.find((person) => person.id === dashboardEmployee);
+  const selectableStages = (state.clientPreview || remote) ? ["Designer", "MD", "Production", "Procurement", "Fitter", "QC", "Accounts"] as const : stages;
   const [stage, setStage] = useState("All stages");
   const [priority, setPriority] = useState("All priorities");
   const [selected, setSelected] = useState<string | null>(null);
@@ -397,6 +433,7 @@ export default function ErpApp() {
   const [menu, setMenu] = useState(false);
   const [reset, setReset] = useState(false);
   const available = visibleOrders(state, actor);
+  const manufacturingMode = Boolean(state.clientPreview || remote);
   const orders = available.filter(
     (o) =>
       `${o.id} ${o.project} ${o.po} ${o.dc} ${employee(o.ownerId).name}`
@@ -419,21 +456,25 @@ export default function ErpApp() {
   );
   const eventList = state.events.filter(
     (e) =>
-      can(state, actor, "allWork") ||
-      e.actorId === actor.id ||
-      available.some((o) => o.id === e.orderId),
+      (!state.clientPreview || e.category !== "ADMIN / RBAC" || actor.role === "MD") &&
+      (can(state, actor, "allWork") || e.actorId === actor.id ||
+        available.some((o) => o.id === e.orderId)),
+  );
+  const auditEvents = eventList.filter((event) => !auditCategory || event.category === auditCategory
   );
   const pending = available.filter((o) => o.stage === "MD").length;
   const hours = available.reduce((s, o) => s + totalHours(o), 0);
+  const canOpenActivity = !["Designer", "Fitter", "QC"].includes(actor.role);
   const pageCapability = nav.find((n) => n.page === page)?.cap;
   const mdReadPage =
     actor.role === "MD" && ["Labour hours", "Billing / DC"].includes(page);
   const actualPage =
-    pageCapability && !can(state, actor, pageCapability) && !mdReadPage
+    (page === "Activity" && !canOpenActivity) ||
+    (pageCapability && !can(state, actor, pageCapability) && !mdReadPage)
       ? "Dashboard"
       : page;
   function navigate(p: Page) {
-    setPage(p);
+    setPage(p === "Activity" && !canOpenActivity ? "Dashboard" : p);
     setSearch("");
     setStage("All stages");
     setPriority("All priorities");
@@ -511,6 +552,7 @@ export default function ErpApp() {
                     Forward
                   </button>
                 )}
+                {!remote && (
                 <button
                   className="erp-btn secondary"
                   disabled={
@@ -525,6 +567,7 @@ export default function ErpApp() {
                 >
                   Reforward
                 </button>
+                )}
                 {can(state, actor, "reportIssue") && (
                   <button
                     className="erp-text-btn"
@@ -547,7 +590,12 @@ export default function ErpApp() {
       </section>
     );
   return (
-    <div className="erp-app" data-role={actor.role}>
+    <div
+      className="erp-app"
+      data-role={actor.role}
+      aria-busy={remote?.busy}
+      inert={remote?.busy}
+    >
       {menu && (
         <button
           className="erp-scrim"
@@ -578,7 +626,7 @@ export default function ErpApp() {
           <span>CE</span>
           <div>
             <strong>Cris Engineering</strong>
-            <small>cris erp new 1</small>
+            <small>CRIS Manufacturing ERP</small>
           </div>
           <i />
         </div>
@@ -595,8 +643,10 @@ export default function ErpApp() {
             .filter(
               (n) =>
                 actor.role === "MD" ||
+                (manufacturingMode && actor.role === "Production" && n.page === "Production") ||
                 !["Workflow guide", "Production"].includes(n.page),
             )
+            .filter((n) => n.page !== "Activity" || canOpenActivity)
             .map((n) => (
               <button
                 key={n.page}
@@ -624,19 +674,28 @@ export default function ErpApp() {
               <br />
               Seven perspectives.
             </strong>
-            <p>Switch employees to explore each responsibility.</p>
-            <span>INTERACTIVE FRONTEND</span>
+            <p>
+              {remote || preview
+                ? "Your assigned work and approved handoffs."
+                : "Switch employees to explore each responsibility."}
+            </p>
+            <span>
+              {remote || preview ? "EMPLOYEE WORKSPACE" : "INTERACTIVE FRONTEND"}
+            </span>
           </div>
-          <a className="erp-legacy" href="?legacy=1">
-            <Icon name="external" size={16} />
-            Original four-role demo
-          </a>
+          {!remote && !preview && (
+            <a className="erp-legacy" href="?legacy=1">
+              <Icon name="external" size={16} />
+              Original four-role demo
+            </a>
+          )}
           <div className="erp-sidebar-person">
             <span className="erp-avatar">{actor.initials}</span>
             <div>
               <strong>{actor.name}</strong>
               <small>
-                {actor.title ?? roleLabel(actor.role)} · demo account
+                {actor.title ?? roleLabel(actor.role)}
+                {!remote && !preview && " · demo account"}
               </small>
             </div>
           </div>
@@ -677,29 +736,46 @@ export default function ErpApp() {
                 Report Issue
               </button>
             )}
-            <span className="erp-demo-chip">
-              <i />
-              DEMO
-            </span>
+            {remote ? (
+              <>
+                <button
+                  className="erp-btn secondary"
+                  onClick={remote.refresh}
+                  disabled={remote.busy}
+                >
+                  Refresh
+                </button>
+                <button className="erp-btn secondary" onClick={remote.signOut}>
+                  Sign out
+                </button>
+              </>
+            ) : !preview ? (
+              <span className="erp-demo-chip">
+                <i />
+                DEMO
+              </span>
+            ) : null}
             <span className="erp-top-divider" />
             <span className="erp-avatar small">{actor.initials}</span>
             <span className="erp-current-role">{actor.role}</span>
           </div>
         </header>
         <main className="erp-content">
-          <div className="erp-demo-banner">
-            <div>
-              <Icon name="shield" size={15} />
-              <strong>Demo workspace</strong>
-              <span>
-                Fictional records · Refreshing the page resets this demo
-              </span>
+          {!remote && (
+            <div className="erp-demo-banner">
+              <div>
+                <Icon name="shield" size={15} />
+                <strong>Client Preview</strong>
+                <span>
+                  Fictional records · Work Order changes reset on refresh
+                </span>
+              </div>
+              <button onClick={() => setReset(true)}>
+                <Icon name="reset" size={14} />
+                Restore sample records
+              </button>
             </div>
-            <button onClick={() => setReset(true)}>
-              <Icon name="reset" size={14} />
-              Reset demo
-            </button>
-          </div>
+          )}
           <div className="erp-page-heading">
             <div>
               <p className="erp-eyebrow">
@@ -709,29 +785,46 @@ export default function ErpApp() {
               <h1>
                 {actualPage === "Dashboard" ? "Workspace overview" : actualPage}
               </h1>
-              <p>{descriptions[actualPage]}</p>
+              <p>
+                {remote && actualPage === "Team & access"
+                  ? "Manage real employee accounts and permissions."
+                  : descriptions[actualPage]}
+              </p>
             </div>
-            <label className="erp-employee-switch">
-              <span>Demo account — switch employee</span>
-              <select
-                aria-label="Demo employee"
-                value={employeeId}
-                onChange={(e) => {
-                  setEmployeeId(e.target.value);
-                  setSelected(null);
-                  setForwarding(null);
-                  setReforwarding(null);
-                  dispatch({ type: "clear" });
-                  navigate("Dashboard");
-                }}
-              >
-                {employees.map((e) => (
-                  <option key={e.id} value={e.id}>
-                    {e.name} · {e.title ?? roleLabel(e.role)}
-                  </option>
-                ))}
-              </select>
-            </label>
+            {preview ? (
+              <div className="erp-preview-identity">
+                <strong>{actor.name}</strong>
+                <span>{actor.title ?? roleLabel(actor.role)}</span>
+                <button className="erp-btn secondary" onClick={preview.signOut}>Sign Out</button>
+              </div>
+            ) : !remote ? (
+              <label className="erp-employee-switch">
+                <span>Client Preview — switch employee</span>
+                <select
+                  aria-label="Demo employee"
+                  value={employeeId}
+                  onChange={(e) => {
+                    setEmployeeId(e.target.value);
+                    setDashboardEmployee("");
+                    setSelected(null);
+                    setForwarding(null);
+                    setReforwarding(null);
+                    dispatch({ type: "clear" });
+                    navigate("Dashboard");
+                  }}
+                >
+                  {employees.map((e) => (
+                    <option key={e.id} value={e.id}>
+                      {e.name} · {e.title ?? roleLabel(e.role)}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            ) : (
+              <p>
+                Signed in as <strong>{actor.name}</strong>
+              </p>
+            )}
           </div>
           {state.notice && !selected && (
             <div
@@ -748,7 +841,25 @@ export default function ErpApp() {
               </button>
             </div>
           )}
-          {actualPage === "Dashboard" && (
+          {state.clientPreview && actualPage === "Dashboard" && actor.role === "MD" && (
+            <section className="erp-panel erp-preview-panel">
+              <label className="erp-employee-switch">
+                View employee dashboard
+                <select value={dashboardEmployee} onChange={(event) => setDashboardEmployee(event.target.value)}>
+                  <option value="">MD dashboard</option>
+                  {employees.filter((person) => person.id !== actor.id).map((person) =>
+                    <option key={person.id} value={person.id}>{person.name} · {roleLabel(person.role)}</option>)}
+                </select>
+              </label>
+              {dashboardActor && (["Production", "Procurement", "Fitter", "QC"].includes(dashboardActor.role)
+                ? <ManufacturingBoard key={dashboardActor.id} state={state} actor={dashboardActor} orders={available} open={open} />
+                : <OrderTable orders={available.filter((order) => isAssigned(order, dashboardActor))} onOpen={open} people={state.employees} />)}
+            </section>
+          )}
+          {manufacturingMode && actualPage === "Dashboard" &&
+            ["Production", "Procurement", "QC", "Fitter"].includes(actor.role) &&
+            <ManufacturingBoard state={state} actor={actor} orders={available} open={open} dispatch={dispatch} />}
+          {actualPage === "Dashboard" && !(manufacturingMode && (dashboardActor || ["Production", "Procurement", "QC", "Fitter"].includes(actor.role))) && (
             <>
               {!["MD", "Accounts"].includes(actor.role) && taskInbox}
               <section className="erp-hero">
@@ -758,7 +869,7 @@ export default function ErpApp() {
                       ? "CONNECTED OPERATIONS"
                       : "YOUR DAILY WORKSPACE"}
                   </p>
-                  <h2>{roleCopy[actor.role][0]}</h2>
+                  <h2>{(state.clientPreview ? ({ MD: "Review drawings and track every handoff", Accounts: "Create and close Work Orders", Designer: "Prepare drawings for MD approval" } as Partial<Record<Employee["role"], string>>)[actor.role] : undefined) ?? roleCopy[actor.role][0]}</h2>
                   <p>{roleCopy[actor.role][1]}</p>
                   <button className="erp-btn hero" onClick={primary}>
                     {actor.role === "Accounts" && can(state, actor, "create")
@@ -957,7 +1068,7 @@ export default function ErpApp() {
                     </button>
                   </div>
                   <div className="erp-stage-strip">
-                    {stages.map((s, i) => (
+                    {selectableStages.map((s, i) => (
                       <button
                         key={s}
                         onClick={() => {
@@ -968,7 +1079,7 @@ export default function ErpApp() {
                         <span className={i === 1 ? "review" : ""}>
                           {available.filter((o) => o.stage === s).length}
                         </span>
-                        <strong>{s === "MD" ? "MD review" : s}</strong>
+                        <strong>{s === "MD" ? "MD review" : roleLabel(s)}</strong>
                         <small>
                           {s === "Accounts" ? "Final stage" : "Work Orders"}
                         </small>
@@ -976,32 +1087,34 @@ export default function ErpApp() {
                     ))}
                   </div>
                 </section>
-                <section className="erp-panel">
-                  <div className="erp-panel-heading">
-                    <div>
-                      <h2>Recent activity</h2>
-                      <p>People and decisions behind the work.</p>
+                {canOpenActivity && (
+                  <section className="erp-panel">
+                    <div className="erp-panel-heading">
+                      <div>
+                        <h2>Recent activity</h2>
+                        <p>People and decisions behind the work.</p>
+                      </div>
+                      <button
+                        className="erp-text-btn"
+                        onClick={() => navigate("Activity")}
+                      >
+                        View all
+                        <Icon name="arrow" size={15} />
+                      </button>
                     </div>
-                    <button
-                      className="erp-text-btn"
-                      onClick={() => navigate("Activity")}
-                    >
-                      View all
-                      <Icon name="arrow" size={15} />
-                    </button>
-                  </div>
-                  <Activity
-                    people={state.employees}
-                    events={eventList.slice(0, 3)}
-                    onOpen={open}
-                  />
-                </section>
+                    <Activity
+                      people={state.employees}
+                      events={eventList.slice(0, 3)}
+                      onOpen={open}
+                    />
+                  </section>
+                )}
               </div>
             </>
           )}
           {["Work orders", "Drawing studio", "Production"].includes(
             actualPage,
-          ) && (
+          ) && !(manufacturingMode && actualPage === "Production") && (
             <>
               <section className="erp-panel">
                 <div className="erp-panel-heading">
@@ -1025,12 +1138,14 @@ export default function ErpApp() {
                     </p>
                   </div>
                   <div className="erp-toolbar-actions">
-                    {can(state, actor, "export") && (
+                    {can(state, actor, "export") && (!state.clientPreview || can(state, actor, "reports")) && (
                       <>
                         <button
                           className="erp-btn secondary"
                           onClick={() =>
-                            download(filtered, "csv", state.employees)
+                            remote
+                              ? remote.export("csv", filtered)
+                              : download(filtered, "csv", state.employees)
                           }
                         >
                           <Icon name="download" size={15} />
@@ -1039,7 +1154,9 @@ export default function ErpApp() {
                         <button
                           className="erp-btn secondary"
                           onClick={() =>
-                            download(filtered, "xlsx", state.employees)
+                            remote
+                              ? remote.export("xlsx", filtered)
+                              : download(filtered, "xlsx", state.employees)
                           }
                         >
                           Excel
@@ -1073,7 +1190,7 @@ export default function ErpApp() {
                     onChange={(e) => setStage(e.target.value)}
                   >
                     <option>All stages</option>
-                    {stages.map((s) => (
+                    {selectableStages.map((s) => (
                       <option key={s}>{s}</option>
                     ))}
                   </select>
@@ -1104,12 +1221,13 @@ export default function ErpApp() {
                 />
               </section>
               <p className="erp-list-caption">
-                {filtered.length} Work Orders · Fictional presentation data ·
-                Your employee view: {actor.name}
+                {filtered.length} Work Orders · Your employee view: {actor.name}
               </p>
             </>
           )}
-          {actualPage === "Billing / DC" && (
+          {manufacturingMode && (actualPage === "Production" || actualPage === "Billing / DC") &&
+            <ManufacturingBoard state={state} actor={actualPage === "Billing / DC" && actor.role === "MD" ? { ...actor, role: "Accounts" } : actor} orders={available} open={open} dispatch={dispatch} />}
+          {actualPage === "Billing / DC" && !manufacturingMode && (
             <BillingBoard
               orders={available}
               state={state}
@@ -1228,100 +1346,122 @@ export default function ErpApp() {
               />
             </section>
           )}
-          {actualPage === "Team & access" && (
-            <>
-              <div className="erp-info-note">
-                <Icon name="shield" />
-                <p>
-                  <strong>Presentation settings only.</strong> These controls
-                  change demo capabilities and visibility in this browser. Real
-                  RBAC requires backend enforcement; no login or security
-                  implementation is included.
-                </p>
-              </div>
-              <Employees state={state} actor={actor} dispatch={dispatch} />
-              <details className="erp-advanced">
-                <summary>Advanced settings: role defaults</summary>
-                <section className="erp-panel erp-access-panel">
-                  <div className="erp-panel-heading">
-                    <div>
-                      <h2>Role capabilities</h2>
-                      <p>
-                        Viewing, editing and approval are separate. Changes are
-                        session-only.
-                      </p>
+          {actualPage === "Team & access" &&
+            (remote ? (
+              remote.adminPanel
+            ) : (
+              <>
+                <div className="erp-info-note">
+                  <Icon name="shield" />
+                  <p>
+                    <strong>Presentation settings only.</strong> These controls
+                    change demo capabilities and visibility in this browser.
+                    Real RBAC requires backend enforcement; no login or security
+                    implementation is included.
+                  </p>
+                </div>
+                <Employees state={state} actor={actor} dispatch={dispatch} />
+                <details className="erp-advanced">
+                  <summary>Advanced settings: role defaults</summary>
+                  <section className="erp-panel erp-access-panel">
+                    <div className="erp-panel-heading">
+                      <div>
+                        <h2>Role capabilities</h2>
+                        <p>
+                          Viewing, editing and approval are separate. Changes
+                          are session-only.
+                        </p>
+                      </div>
                     </div>
-                  </div>
-                  <div className="erp-table-wrap">
-                    <table className="erp-access-table">
-                      <thead>
-                        <tr>
-                          <th>Capability</th>
-                          {roles.map((r) => (
-                            <th key={r}>{r}</th>
-                          ))}
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {capabilities.map((cap) => (
-                          <tr key={cap}>
-                            <td>
-                              <strong>{capabilityLabels[cap]}</strong>
-                            </td>
-                            {roles.map((role) => (
-                              <td key={role}>
-                                <input
-                                  type="checkbox"
-                                  aria-label={`${role}: ${capabilityLabels[cap]}`}
-                                  checked={state.grants[role].includes(cap)}
-                                  disabled={
-                                    (role === "MD" && cap === "access") ||
-                                    (role !== "MD" &&
-                                      ["approve", "access"].includes(cap))
-                                  }
-                                  onChange={(e) =>
-                                    dispatch({
-                                      type: "grant",
-                                      actorId: actor.id,
-                                      role,
-                                      capability: cap,
-                                      enabled: e.target.checked,
-                                    })
-                                  }
-                                />
-                              </td>
+                    <div className="erp-table-wrap">
+                      <table className="erp-access-table">
+                        <thead>
+                          <tr>
+                            <th>Capability</th>
+                            {roles.filter((r) => !["Production", "Procurement", "Fitter"].includes(r)).map((r) => (
+                              <th key={r}>{r}</th>
                             ))}
                           </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                  <p className="erp-panel-note">
-                    Capabilities do not bypass workflow-stage or
-                    individual-assignment checks. Profit/net-profit data and
-                    finance calculations are not part of this frontend.
-                  </p>
-                </section>
-              </details>
-            </>
-          )}
+                        </thead>
+                        <tbody>
+                          {capabilities.map((cap) => (
+                            <tr key={cap}>
+                              <td>
+                                <strong>{capabilityLabels[cap]}</strong>
+                              </td>
+                              {roles.map((role) => (
+                                <td key={role}>
+                                  <input
+                                    type="checkbox"
+                                    aria-label={`${role}: ${capabilityLabels[cap]}`}
+                                    checked={state.grants[role].includes(cap)}
+                                    disabled={
+                                      (role === "MD" && cap === "access") ||
+                                      (role !== "MD" &&
+                                        ["approve", "access"].includes(cap))
+                                    }
+                                    onChange={(e) =>
+                                      dispatch({
+                                        type: "grant",
+                                        actorId: actor.id,
+                                        role,
+                                        capability: cap,
+                                        enabled: e.target.checked,
+                                      })
+                                    }
+                                  />
+                                </td>
+                              ))}
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                    <p className="erp-panel-note">
+                      Capabilities do not bypass workflow-stage or
+                      individual-assignment checks. Profit/net-profit data and
+                      finance calculations are not part of this frontend.
+                    </p>
+                  </section>
+                </details>
+              </>
+            ))}
           {actualPage === "Activity" && (
             <section className="erp-panel">
               <div className="erp-panel-heading">
                 <div>
                   <h2>Activity timeline</h2>
-                  <p>Seeded examples and actions from this browser session.</p>
+                  <p>Actions recorded in this browser session.</p>
                 </div>
-                <span className="erp-count">{eventList.length} events</span>
+                <span className="erp-count">{auditEvents.length} events</span>
               </div>
+              {state.clientPreview && <div className="erp-list-toolbar">
+                <label>Activity category <select value={auditCategory} onChange={(event) => setAuditCategory(event.target.value)}>
+                  <option value="">All categories</option>
+                  {[...new Set(eventList.flatMap((event) => event.category ? [event.category] : []))].sort()
+                    .map((category) => <option key={category}>{category}</option>)}
+                </select></label>
+              </div>}
               <Activity
                 people={state.employees}
-                events={eventList}
+                events={auditEvents}
                 onOpen={open}
               />
             </section>
           )}
-          {actualPage === "Workflow guide" && (
+          {actualPage === "Workflow guide" && (remote || state.clientPreview) &&
+            <section className="erp-panel erp-preview-panel">
+              <h2>Work Order route</h2>
+              <ol>
+                <li>Accountant creates the Work Order with a PO number, a DC number, or both, then forwards it to Designer.</li>
+                <li>Designer uploads CAD files. MD reviews each file and forwards the Work Order to Production with the approved drawings.</li>
+                <li>Production sends the Work Order to Material Procurement, which completes its work and returns it to the original Production employee.</li>
+                <li>Production assigns a Fitter or team. The Fitter records time and labour, then returns the completed work to Production.</li>
+                <li>If QC is needed, Production sends the Work Order to QC. QC records findings and returns it to Production.</li>
+                <li>Production forwards the Work Order to Accountant, who enters the final invoice number, DC number, or both and closes it.</li>
+              </ol>
+            </section>}
+          {actualPage === "Workflow guide" && !remote && !state.clientPreview && (
             <section className="erp-panel">
               <div className="erp-panel-heading">
                 <div>
@@ -1334,13 +1474,13 @@ export default function ErpApp() {
               </div>
               <Workflow state={state} />
               <div className="erp-responsibilities">
-                {roles.map((r) => (
+                {roles.filter((r) => !["Production", "Procurement", "Fitter"].includes(r)).map((r) => (
                   <article key={r}>
                     <span>{r}</span>
                     <p>
                       {
                         {
-                          MD: "View operations, review drawings, manage demo permissions and export CSV / Excel.",
+                          MD: "View operations, review drawings, manage employee permissions and export CSV / Excel.",
                           Accounts:
                             "Create Work Orders with independent PO/DC references, project, dates and priority. Record final Billing / DC status.",
                           Designer:
@@ -1352,6 +1492,9 @@ export default function ErpApp() {
                           Fabricator:
                             "Receive from Operator; forward through QC or directly to Accounts.",
                           QC: "Receive from Fabricator and forward to Accounts.",
+                          Production: "Coordinate manufacturing.",
+                          Procurement: "Complete procurement and return to Production.",
+                          Fitter: "Track work and return it to Production.",
                         }[r]
                       }
                     </p>
@@ -1365,7 +1508,13 @@ export default function ErpApp() {
               <strong>cris.</strong> Engineering, connected.
             </span>
             <span>
-              2 Nov 2026 demo snapshot <span>·</span> Frontend proof of concept
+              {remote ? (
+                "CRIS Engineering ERP · Server-connected workspace"
+              ) : (
+                <>
+                  CRIS Engineering ERP <span>·</span> Client Preview
+                </>
+              )}
             </span>
           </footer>
         </main>
@@ -1376,7 +1525,7 @@ export default function ErpApp() {
           description={confirmation.description}
           onClose={() => setConfirmation(null)}
           onConfirm={() => {
-            reduce(confirmation.action);
+            apply(confirmation.action);
             setConfirmation(null);
           }}
         />
@@ -1420,6 +1569,11 @@ export default function ErpApp() {
           initialTab={selectedTab}
           onForward={() => setForwarding(selectedOrder.id)}
           onReforward={() => setReforwarding(selectedOrder.id)}
+          onEdit={
+            remote && can(state, actor, "create") && isConnectedOrderEditable(selectedOrder)
+              ? () => remote.edit(selectedOrder)
+              : undefined
+          }
           onIssue={() => setReporting(selectedOrder.id)}
           state={state}
           actor={actor}
@@ -1446,9 +1600,9 @@ export default function ErpApp() {
           onClose={() => setReforwarding(null)}
         />
       )}
-      {reset && (
+      {!remote && reset && (
         <Modal
-          title="Reset the demo workspace?"
+          title="Restore the preview workspace?"
           kicker="Restore fictional examples"
           onClose={() => setReset(false)}
         >
@@ -1474,7 +1628,7 @@ export default function ErpApp() {
                 navigate("Dashboard");
               }}
             >
-              Restore demo data
+              Restore sample records
             </button>
           </div>
         </Modal>

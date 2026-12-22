@@ -6,6 +6,7 @@ import {
   isAssigned,
   roleLabel,
   stageFor,
+  employee,
   currentRevision,
 } from "./model";
 import type { Action, Employee, Stage, State, WorkOrder } from "./model";
@@ -16,6 +17,7 @@ export function ForwardOrder({
   onPrepareDrawing,
   actor,
   initialId,
+  fixedDestination,
   dispatch,
   onClose,
   mode = "forward",
@@ -26,6 +28,7 @@ export function ForwardOrder({
   onPrepareDrawing: (id: string) => void;
   actor: Employee;
   initialId: string;
+  fixedDestination?: Stage;
   dispatch: Dispatch<Action>;
   onClose: () => void;
 }) {
@@ -34,13 +37,14 @@ export function ForwardOrder({
   const reforward = mode === "reforward";
   const destinations = reforward
     ? allowedReforwardDestinations(state, order, actor)
-    : allowedDestinations(state, order, actor);
+    : allowedDestinations(state, order, actor).filter((stage) => !fixedDestination || stage === fixedDestination);
   const [choice, setChoice] = useState<Stage>(destinations[0]);
   const destination = destinations.includes(choice) ? choice : destinations[0];
   const recipients = state.employees.filter(
     (e) =>
       e.role === destination &&
       e.active !== false &&
+      (!("operational" in e) || e.operational !== false) &&
       (!reforward || (e.id !== actor.id && !isAssigned(order, e))),
   );
   const stage = stageFor(order, actor),
@@ -99,7 +103,7 @@ export function ForwardOrder({
   }
   return (
     <Modal
-      title={reforward ? "Reforward Work Order" : "Forward Work Order"}
+      title={fixedDestination ? `Forward to ${fixedDestination === "Procurement" ? "Procurement" : roleLabel(fixedDestination)}` : reforward ? "Reforward Work Order" : order.manufacturing?.phase === "Procurement approval" ? "Approve for Material Procurement" : "Forward Work Order"}
       kicker="Individual employee handoff"
       onClose={onClose}
     >
@@ -114,7 +118,7 @@ export function ForwardOrder({
         <Badge stage={order.stage} />
       </div>
       <form className="erp-form" onSubmit={submit}>
-        {!reforward && (
+        {!reforward && !fixedDestination && (
           <label className="full">
             Select Work Order
             <select
@@ -132,7 +136,7 @@ export function ForwardOrder({
         )}
         <label>
           From employee
-          <input readOnly value={`${actor.name} · ${roleLabel(actor.role)}`} />
+          <input readOnly value={`${employee(order.ownerId, state.employees).name} · ${roleLabel(order.stage)}`} />
         </label>
         <label>
           {reforward ? "Select Role" : "Forward to role"}
@@ -177,7 +181,10 @@ export function ForwardOrder({
             The Work Order, approved drawing references and revision history
             stay linked. {reforward ? "Reforwarded" : "Forwarded"} by{" "}
             <strong>{actor.name}</strong>; recipient, time and previous employee
-            duration are recorded in this demo only.
+            duration{" "}
+            {state.persistent
+              ? "are saved in the server history."
+              : "are recorded in this demo only."}
           </p>
         </div>
         {needsDrawing && (

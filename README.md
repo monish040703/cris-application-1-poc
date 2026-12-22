@@ -1,5 +1,7 @@
 # Cris Application 1 POC
 
+For the connected ERP on macOS, use the [local development and staging runbook](docs/MAC-DEVELOPMENT.md). The historical frontend-only walkthrough below describes the preview.
+
 ## Collaborator quick start - frontend review
 
 This is the existing **CRIS New ERP frontend prototype**, with a React/Vite/TypeScript interface and fictional, in-memory workflow data. The repository is **private**: collaborators must already have GitHub access before cloning. Ask the repository owner for access if GitHub reports the repository is unavailable. Never put access tokens or passwords into clone commands or source files.

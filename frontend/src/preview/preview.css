@@ -1,0 +1,64 @@
+.cris-preview-login {
+  min-height: 100svh;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: #f1f4f8;
+  color: #162337;
+}
+
+.cris-preview-sign-in {
+  width: min(100%, 440px);
+  padding: clamp(24px, 6vw, 42px);
+  background: white;
+  border: 1px solid #d5dde7;
+  border-radius: 16px;
+  box-shadow: 0 16px 48px #14264014;
+}
+
+.cris-preview-sign-in .erp-brand {
+  margin: 0 0 32px;
+  padding: 0;
+  color: #162337;
+}
+
+.cris-preview-sign-in form,
+.cris-preview-sign-in label {
+  display: grid;
+  gap: 8px;
+}
+
+.cris-preview-sign-in form {
+  gap: 16px;
+  margin-top: 24px;
+}
+
+.cris-preview-sign-in input {
+  width: 100%;
+  min-height: 44px;
+  padding: 8px 12px;
+  border: 1px solid #8494a8;
+  border-radius: 8px;
+  font: inherit;
+}
+
+.cris-preview-sign-in [role="alert"] {
+  color: #a62130;
+}
+
+.cris-preview-label {
+  color: #425773;
+  font-size: .825rem;
+  font-weight: 650;
+}
+
+.erp-preview-identity {
+  display: grid;
+  justify-items: start;
+  gap: 6px;
+}
+
+.cris-preview-sign-in .erp-brand strong,
+.cris-preview-sign-in .erp-brand small {
+  color: #162337;
+}
